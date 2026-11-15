@@ -351,3 +351,53 @@ def test_decorrelated_sampler_spans_placement_independently_of_seams():
         if subset and not (subset & {"L0", "L1"}) and len(subset) >= 6
     ]
     assert low_only
+
+
+# ---------------------------------------------------------------------------
+# P2.9: multi-architecture lookup mapping and per-config placement features
+# ---------------------------------------------------------------------------
+
+
+def test_shared_layer_timings_use_the_two_precision_intersection():
+    """A node fused only in one precision cannot be toggled by a config."""
+    fp32 = {
+        "convA": {"avg_us": 10.0},
+        "convB": {"avg_us": 20.0},
+    }
+    int8 = {
+        "convA_quant": {"avg_us": 3.0},
+        "convB_quant": {"avg_us": 5.0},
+        "addC_quant": {"avg_us": 1.0},
+    }
+    layers, unmatched = sweep_runner._shared_layer_timings(fp32, int8)
+    assert set(layers) == {"convA", "convB"}
+    assert layers["convA"].fp32_us == 10.0
+    assert layers["convA"].int8_us == 3.0
+    assert unmatched["fp32_only"] == ()
+    assert unmatched["int8_only"] == ("addC_quant",)
+
+    with pytest.raises(RuntimeError, match="no layer"):
+        sweep_runner._shared_layer_timings({"a": {"avg_us": 1.0}}, {"b_quant": {"avg_us": 1.0}})
+
+
+def test_rows_record_all_p29_placement_features(tmp_path, monkeypatch):
+    """P2.9 #8: every register row carries the five pre-declared features."""
+    model_path = _tiny_conv_model(tmp_path)
+    rows, _ = _sweep(model_path, tmp_path, monkeypatch, target=4)
+
+    expected = {
+        "seam_bytes",
+        "stranded_fp32_bytes",
+        "max_fp32_tensor",
+        "island_count",
+        "max_seam_resolution",
+    }
+    for row in rows:
+        assert expected <= set(row)
+        if row["status"] == "ok":
+            assert all(row[name] is not None for name in expected)
+
+    pure = next(row for row in rows if row["fp32_nodes"] == [])
+    assert pure["max_fp32_tensor"] == 0
+    assert pure["island_count"] == 0
+    assert pure["max_seam_resolution"] == 0

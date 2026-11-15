@@ -190,8 +190,16 @@ def _is_int8(node: onnx.NodeProto) -> bool:
     )
 
 
-def _stranded_nodes(graph: onnx.GraphProto) -> set[int]:
-    """Indices of fp32 compute nodes whose fp32 region touches int8."""
+def _analyze_regions(
+    graph: onnx.GraphProto,
+) -> tuple[list[onnx.NodeProto], list[set[int]], dict[int, set[int]], set[int]]:
+    """Classify compute nodes by precision and group fp32 neighbours.
+
+    Returns the node list, the connected components of fp32 compute nodes, the
+    compute adjacency map, and the set of int8 compute indices. Precision is a
+    structural property of the graph, so this works for any architecture: no
+    layer name or op-type pattern beyond "is this node quantized" is assumed.
+    """
     nodes = list(graph.node)
     producer: dict[str, int] = {}
     consumers: dict[str, list[int]] = defaultdict(list)
@@ -245,7 +253,7 @@ def _stranded_nodes(graph: onnx.GraphProto) -> set[int]:
     fp32 = {index for index in compute if not _is_int8(nodes[index])}
     int8 = {index for index in compute if _is_int8(nodes[index])}
 
-    stranded: set[int] = set()
+    components: list[set[int]] = []
     remaining = set(fp32)
     while remaining:
         root = remaining.pop()
@@ -258,9 +266,34 @@ def _stranded_nodes(graph: onnx.GraphProto) -> set[int]:
                     component.add(neighbour)
                     stack.append(neighbour)
         remaining -= component
+        components.append(component)
+    return nodes, components, adjacency, int8
+
+
+def _region_features(
+    mixed_model_path: str, configured_fp32: Sequence[str]
+) -> tuple[tuple[str, ...], int]:
+    """Stranded configured layers and the number of configured fp32 islands.
+
+    An island is a connected fp32 region containing at least one configured
+    layer, so a pure-int8 config has zero islands even when ONNX Runtime leaves
+    unavoidable non-quantizable nodes fp32. Regions are structural; no layer
+    name or architecture is assumed.
+    """
+    graph = onnx.load(mixed_model_path).graph
+    nodes, components, adjacency, int8 = _analyze_regions(graph)
+    configured = set(configured_fp32)
+    stranded_names: set[str] = set()
+    islands = 0
+    for component in components:
         if any(adjacency.get(index, set()) & int8 for index in component):
-            stranded |= component
-    return stranded
+            stranded_names |= {
+                nodes[index].name for index in component if nodes[index].name
+            }
+        if any(nodes[index].name in configured for index in component):
+            islands += 1
+    stranded = tuple(layer for layer in configured_fp32 if layer in stranded_names)
+    return stranded, islands
 
 
 def stranded_fp32_layers(
@@ -273,12 +306,7 @@ def stranded_fp32_layers(
     layout cost, so the layer counts as stranded if any node in its fp32 region
     touches an int8 neighbour.
     """
-    graph = onnx.load(mixed_model_path).graph
-    stranded_indices = _stranded_nodes(graph)
-    stranded_names = {
-        graph.node[index].name for index in stranded_indices if graph.node[index].name
-    }
-    return tuple(layer for layer in configured_fp32 if layer in stranded_names)
+    return _region_features(mixed_model_path, configured_fp32)[0]
 
 
 def stranded_elements(
@@ -290,11 +318,18 @@ def stranded_elements(
 
 @dataclass(frozen=True)
 class Features:
-    """One config's feature vector."""
+    """One config's feature vector.
+
+    The first two fields are the P2.7 terms. The rest are the P2.8 placement
+    candidates, recorded here as part of the pre-declared P2.9 feature set.
+    """
 
     additive_us: float = 0.0
     seam_bytes: int = 0
     stranded_fp32_bytes: int = 0
+    max_fp32_tensor: int = 0
+    island_count: int = 0
+    max_seam_resolution: int = 0
 
 
 def extract_features(
@@ -304,15 +339,27 @@ def extract_features(
     baseline_boundary: Mapping[str, BoundaryEntry],
     mixed_model_path: str,
 ) -> Features:
-    """Compute the two graph-geometry features for one config.
+    """Compute the placement features for one config from graph geometry.
 
     Every tensor size must resolve from the inferred base model; a missing
-    shape stops extraction instead of substituting a guess.
+    shape stops extraction instead of substituting a guess. ``max_fp32_tensor``
+    is the largest output tensor among the configured fp32 layers (not a layer
+    name), and ``max_seam_resolution`` is the largest tensor crossing a seam,
+    so both are architecture-agnostic.
     """
-    stranded = stranded_fp32_layers(mixed_model_path, configured_fp32)
+    seams = seam_boundary_entries(mixed_boundary, baseline_boundary)
+    seam_sizes = [geometry.tensor_elements(entry["tensor"]) for entry in seams]
+    stranded, islands = _region_features(mixed_model_path, configured_fp32)
+    max_fp32 = max(
+        (geometry.layer_elements(layer) for layer in configured_fp32),
+        default=0,
+    )
     return Features(
-        seam_bytes=seam_elements(geometry, mixed_boundary, baseline_boundary),
+        seam_bytes=sum(seam_sizes),
         stranded_fp32_bytes=stranded_elements(geometry, stranded),
+        max_fp32_tensor=max_fp32,
+        island_count=islands,
+        max_seam_resolution=max(seam_sizes, default=0),
     )
 
 
@@ -385,12 +432,28 @@ def _int_field(row: Mapping[str, object], key: str) -> int:
     return int(cast(int, row[key]))
 
 
-def _design(rows: Sequence[Mapping[str, object]]) -> tuple[np.ndarray, np.ndarray]:
-    features = np.array(
-        [
-            [_float_field(row, "seam_bytes"), _float_field(row, "stranded_fp32_bytes")]
-            for row in rows
-        ],
+@dataclass(frozen=True)
+class LinearModel:
+    """Additive base plus a fitted coefficient per selected feature."""
+
+    coefficients: Mapping[str, float]
+    n: int = 0
+
+    def predict(self, features: Features) -> float:
+        total = float(features.additive_us)
+        for name, coefficient in self.coefficients.items():
+            total += float(coefficient) * float(getattr(features, name))
+        return total
+
+
+DEFAULT_FEATURES = ("seam_bytes", "stranded_fp32_bytes")
+
+
+def _design(
+    rows: Sequence[Mapping[str, object]], features: Sequence[str] = DEFAULT_FEATURES
+) -> tuple[np.ndarray, np.ndarray]:
+    design = np.array(
+        [[_float_field(row, name) for name in features] for row in rows],
         dtype=float,
     )
     target = np.array(
@@ -401,21 +464,54 @@ def _design(rows: Sequence[Mapping[str, object]]) -> tuple[np.ndarray, np.ndarra
         ],
         dtype=float,
     )
-    return features, target
+    return design, target
+
+
+def fit_linear_model(
+    rows: Sequence[Mapping[str, object]], features: Sequence[str] = DEFAULT_FEATURES
+) -> LinearModel:
+    """Fit one coefficient per selected feature by OLS, with no intercept.
+
+    The target is the residual over the additive baseline, so an empty feature
+    set (the additive candidate) fits nothing and predicts additive exactly.
+    A selected feature missing from any row raises rather than being read as
+    zero.
+    """
+    names = tuple(features)
+    data = _usable_rows(rows)
+    if names:
+        for row in data:
+            for name in names:
+                if name not in row:
+                    raise KeyError(name)
+        required = max(2, len(names) + 1)
+        if len(data) < required:
+            raise ValueError(
+                f"need at least {required} measured rows to fit {len(names)} "
+                f"coefficients, got {len(data)}"
+            )
+        design, target = _design(data, names)
+        coefficients, *_ = np.linalg.lstsq(design, target, rcond=None)
+        fitted = {
+            name: float(value) for name, value in zip(names, coefficients, strict=True)
+        }
+    else:
+        fitted = {}
+    return LinearModel(coefficients=fitted, n=len(data))
 
 
 def fit_cost_model(rows: Sequence[Mapping[str, object]]) -> CostModel:
-    """Fit alpha and beta by ordinary least squares, with no intercept."""
-    data = _usable_rows(rows)
-    if len(data) < 2:
+    """Fit the two P2.7 coefficients by ordinary least squares, no intercept."""
+    if len(_usable_rows(rows)) < 2:
         raise ValueError(
             "need at least two measured configs to fit two coefficients, "
-            f"got {len(data)}"
+            f"got {len(_usable_rows(rows))}"
         )
-    features, target = _design(data)
-    coefficients, *_ = np.linalg.lstsq(features, target, rcond=None)
+    model = fit_linear_model(rows, DEFAULT_FEATURES)
     return CostModel(
-        alpha=float(coefficients[0]), beta=float(coefficients[1]), n=len(data)
+        alpha=model.coefficients["seam_bytes"],
+        beta=model.coefficients["stranded_fp32_bytes"],
+        n=model.n,
     )
 
 
@@ -425,15 +521,33 @@ def _mape(predictions: np.ndarray, actual: np.ndarray) -> float:
     return float(np.mean(np.abs(predictions - actual) / actual))
 
 
+def _features_from_row(row: Mapping[str, object]) -> Features:
+    """All recorded features for a row; absent optional columns read as zero."""
+    return Features(
+        additive_us=_float_field(row, "additive_pred_us"),
+        seam_bytes=int(cast(int, row.get("seam_bytes", 0) or 0)),
+        stranded_fp32_bytes=int(cast(int, row.get("stranded_fp32_bytes", 0) or 0)),
+        max_fp32_tensor=int(cast(int, row.get("max_fp32_tensor", 0) or 0)),
+        island_count=int(cast(int, row.get("island_count", 0) or 0)),
+        max_seam_resolution=int(cast(int, row.get("max_seam_resolution", 0) or 0)),
+    )
+
+
 def cross_validate(
-    rows: Sequence[Mapping[str, object]], *, k: int = 5, seed: int = 0
+    rows: Sequence[Mapping[str, object]],
+    *,
+    k: int = 5,
+    seed: int = 0,
+    features: Sequence[str] = DEFAULT_FEATURES,
 ) -> dict:
     """Seeded k-fold CV: additive vs cost model, coefficients, and stability.
 
     Predictions are pooled over the held-out folds before computing MAPE, so
     every config contributes exactly once and folds of different size are
-    weighted by their point count.
+    weighted by their point count. `features` selects the pre-declared
+    candidate; the default is the P2.7 pair.
     """
+    names = tuple(features)
     if k < 2:
         raise ValueError(f"k must be at least 2, got {k}")
     data = _usable_rows(rows)
@@ -441,9 +555,9 @@ def cross_validate(
         raise ValueError(
             f"need at least k={k} measured configs for cross-validation, got {len(data)}"
         )
-    # Two coefficients are exactly determined by two points; require one more so
-    # a fold is a check on the fit, not just a solve.
-    if len(data) - math.ceil(len(data) / k) < 3:
+    # Each coefficient needs one more point than it has parameters, so a fold
+    # is a check on the fit, not just a solve.
+    if len(data) - math.ceil(len(data) / k) < max(3, len(names) + 1):
         raise ValueError(
             "a fold has fewer than three points to fit; more configs are needed"
         )
@@ -459,20 +573,16 @@ def cross_validate(
         test_set = set(int(index) for index in test_indices)
         train = [row for index, row in enumerate(data) if index not in test_set]
         test = [row for index, row in enumerate(data) if index in test_set]
-        model = fit_cost_model(train)
+        model = fit_linear_model(train, names)
 
         fold_actual: list[float] = []
         fold_cost: list[float] = []
         fold_additive: list[float] = []
         for row in test:
-            features = Features(
-                additive_us=_float_field(row, "additive_pred_us"),
-                seam_bytes=_int_field(row, "seam_bytes"),
-                stranded_fp32_bytes=_int_field(row, "stranded_fp32_bytes"),
-            )
+            feature_values = _features_from_row(row)
             fold_actual.append(_float_field(row, "measured_p50_us"))
-            fold_cost.append(model.predict(features))
-            fold_additive.append(features.additive_us)
+            fold_cost.append(model.predict(feature_values))
+            fold_additive.append(feature_values.additive_us)
         cost_predictions.extend(fold_cost)
         additive_predictions.extend(fold_additive)
         actuals.extend(fold_actual)
@@ -482,23 +592,42 @@ def cross_validate(
                 "fold": fold_index,
                 "n_train": len(train),
                 "n_test": len(test),
-                "alpha": model.alpha,
-                "beta": model.beta,
+                "alpha": model.coefficients.get("seam_bytes", 0.0),
+                "beta": model.coefficients.get("stranded_fp32_bytes", 0.0),
+                "coefficients": dict(model.coefficients),
                 "additive_mape": _mape(np.array(fold_additive), np.array(fold_actual)),
                 "cost_model_mape": _mape(np.array(fold_cost), np.array(fold_actual)),
             }
         )
 
-    alphas = [fold["alpha"] for fold in fold_reports]
-    betas = [fold["beta"] for fold in fold_reports]
-    full = fit_cost_model(data)
+    full = fit_linear_model(data, names)
+    coefficients = dict(full.coefficients)
+    if "seam_bytes" in names:
+        coefficients["alpha_us_per_element"] = coefficients["seam_bytes"]
+    if "stranded_fp32_bytes" in names:
+        coefficients["beta_us_per_element"] = coefficients["stranded_fp32_bytes"]
+    stability: dict[str, float] = {}
+    for name in names:
+        values = [fold["coefficients"][name] for fold in fold_reports]
+        stability[f"{name}_min"] = float(min(values))
+        stability[f"{name}_max"] = float(max(values))
+        stability[f"{name}_std"] = float(np.std(values))
+    # Keep the P2.7 stability keys when those features are selected.
+    if "seam_bytes" in names:
+        stability["alpha_min"] = stability["seam_bytes_min"]
+        stability["alpha_max"] = stability["seam_bytes_max"]
+        stability["alpha_std"] = stability["seam_bytes_std"]
+    if "stranded_fp32_bytes" in names:
+        stability["beta_min"] = stability["stranded_fp32_bytes_min"]
+        stability["beta_max"] = stability["stranded_fp32_bytes_max"]
+        stability["beta_std"] = stability["stranded_fp32_bytes_std"]
     return {
         "n_configs": len(data),
         "n_failed": len(rows) - len(data),
         "k": k,
         "seed": seed,
-        "features": ["seam_bytes", "stranded_fp32_bytes"],
-        "coefficients": {"alpha_us_per_element": full.alpha, "beta_us_per_element": full.beta},
+        "features": list(names),
+        "coefficients": coefficients,
         "folds": fold_reports,
         "out_of_sample": {
             "additive_mape": _mape(
@@ -508,14 +637,7 @@ def cross_validate(
                 np.array(cost_predictions), np.array(actuals)
             ),
         },
-        "stability": {
-            "alpha_min": float(min(alphas)),
-            "alpha_max": float(max(alphas)),
-            "alpha_std": float(np.std(alphas)),
-            "beta_min": float(min(betas)),
-            "beta_max": float(max(betas)),
-            "beta_std": float(np.std(betas)),
-        },
+        "stability": stability,
     }
 
 

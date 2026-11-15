@@ -358,3 +358,158 @@ def test_real_sweep_register_produces_a_cross_validation_report(tmp_path):
     assert report["out_of_sample"]["cost_model_mape"] >= 0.0
     assert {"alpha_us_per_element", "beta_us_per_element"} <= set(report["coefficients"])
     assert len(report["folds"]) == 2
+
+
+# ---------------------------------------------------------------------------
+# P2.9: generic placement features (max fp32 tensor, islands, max seam)
+# ---------------------------------------------------------------------------
+
+
+def _p29_graph(tmp_path) -> str:
+    """int8 conv -> fp32 region (convA, reluA, convB) -> int8 conv -> fp32 convC.
+
+    Names are deliberately unlike SqueezeNet: the feature code must not depend
+    on layer names. convC is a second, separate fp32 island.
+    """
+    nodes = [
+        helper.make_node("QuantizeLinear", ["X"], ["X_q"], name="q_in"),
+        helper.make_node("QLinearConv", ["X_q"], ["A_q"], name="n_eight_0"),
+        helper.make_node("DequantizeLinear", ["A_q"], ["A"], name="dq_0"),
+        helper.make_node("Conv", ["A"], ["B"], name="n_alpha"),
+        helper.make_node("Relu", ["B"], ["C"], name="n_relu"),
+        helper.make_node("Conv", ["C"], ["D"], name="n_beta"),
+        helper.make_node("QuantizeLinear", ["D"], ["D_q"], name="q_mid"),
+        helper.make_node("QLinearConv", ["D_q"], ["E_q"], name="n_eight_1"),
+        helper.make_node("DequantizeLinear", ["E_q"], ["E"], name="dq_1"),
+        helper.make_node("Conv", ["E"], ["F"], name="n_gamma"),
+        helper.make_node("DequantizeLinear", ["F"], ["OUT"], name="dq_out"),
+    ]
+    graph = helper.make_graph(
+        nodes,
+        "p29_mixed",
+        [helper.make_tensor_value_info("X", TensorProto.FLOAT, [1, 2, 4, 4])],
+        [helper.make_tensor_value_info("OUT", TensorProto.FLOAT, [1, 6, 4, 4])],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
+    model.ir_version = 9
+    path = tmp_path / "p29_mixed.onnx"
+    onnx.save(model, path)
+    return str(path)
+
+
+def _p29_geometry():
+    return cost_model.GraphGeometry(
+        shape_map={
+            "X": (1, 2, 4, 4),
+            "A": (1, 3, 4, 4),
+            "B": (1, 3, 4, 4),
+            "C": (1, 3, 4, 4),
+            "D": (1, 4, 4, 4),
+            "E": (1, 5, 4, 4),
+            "F": (1, 6, 4, 4),
+            "OUT": (1, 6, 4, 4),
+        },
+        layer_outputs={
+            "n_alpha": "B",
+            "n_relu": "C",
+            "n_beta": "D",
+            "n_gamma": "F",
+        },
+    )
+
+
+def _p29_boundaries():
+    mixed = {
+        "q_in": _boundary("QuantizeLinear", "X", "n_eight_0"),
+        "dq_0": _boundary("DequantizeLinear", "A", "n_eight_0"),
+        "q_mid": _boundary("QuantizeLinear", "D", "n_beta"),
+        "dq_1": _boundary("DequantizeLinear", "E", "n_eight_1"),
+        "dq_out": _boundary("DequantizeLinear", "OUT", "n_gamma"),
+    }
+    baseline = {
+        "q_in": _boundary("QuantizeLinear", "X", "n_eight_0"),
+        "dq_out": _boundary("DequantizeLinear", "OUT", "n_gamma"),
+    }
+    return mixed, baseline
+
+
+def test_p29_placement_features_are_hand_computed(tmp_path):
+    """P2.9 #1: max fp32 tensor, island count and max seam are exact."""
+    mixed = _p29_graph(tmp_path)
+    mixed_boundary, baseline_boundary = _p29_boundaries()
+    configured = ["n_alpha", "n_beta", "n_gamma"]
+
+    features = cost_model.extract_features(
+        _p29_geometry(), configured, mixed_boundary, baseline_boundary, mixed
+    )
+    # Two separate fp32 islands: {n_alpha, n_relu, n_beta} and {n_gamma}.
+    assert features.island_count == 2
+    # Configured fp32 outputs: n_alpha B=48, n_beta D=64, n_gamma F=96.
+    assert features.max_fp32_tensor == 96
+    # Seams at A=48, D=64, E=80; max is E.
+    assert features.seam_bytes == 48 + 64 + 80
+    assert features.max_seam_resolution == 80
+    # P2.7 term still sums the stranded configured layers.
+    assert features.stranded_fp32_bytes == 48 + 64 + 96
+
+
+def test_p29_pure_config_has_zero_placement_features(tmp_path):
+    """P2.9 #3: no fp32 layers and no seams predicts exactly additive."""
+    mixed = _p29_graph(tmp_path)
+    features = cost_model.extract_features(
+        _p29_geometry(), [], {}, {}, mixed
+    )
+    assert features.island_count == 0
+    assert features.max_fp32_tensor == 0
+    assert features.max_seam_resolution == 0
+    assert features.seam_bytes == 0
+    assert features.stranded_fp32_bytes == 0
+    model = cost_model.CostModel(alpha=1.0, beta=1.0)
+    assert model.predict(
+        cost_model.Features(
+            additive_us=1234.0,
+            seam_bytes=features.seam_bytes,
+            stranded_fp32_bytes=features.stranded_fp32_bytes,
+            max_fp32_tensor=features.max_fp32_tensor,
+            island_count=features.island_count,
+            max_seam_resolution=features.max_seam_resolution,
+        )
+    ) == pytest.approx(1234.0)
+
+
+def test_p29_fit_recovers_a_selected_feature_subset():
+    """P2.9 #4: OLS over an arbitrary pre-declared feature subset."""
+    rng = np.random.default_rng(3)
+    rows = []
+    for _ in range(40):
+        additive = float(rng.uniform(1000.0, 4000.0))
+        max_tensor = int(rng.integers(1000, 900_000))
+        islands = int(rng.integers(0, 12))
+        rows.append(
+            {
+                "additive_pred_us": additive,
+                "max_fp32_tensor": max_tensor,
+                "island_count": islands,
+                "measured_p50_us": additive + 0.002 * max_tensor + 0.5 * islands,
+                "status": "ok",
+            }
+        )
+
+    model = cost_model.fit_linear_model(rows, ("max_fp32_tensor", "island_count"))
+    assert model.coefficients["max_fp32_tensor"] == pytest.approx(0.002, rel=1e-9)
+    assert model.coefficients["island_count"] == pytest.approx(0.5, rel=1e-9)
+
+    report = cost_model.cross_validate(
+        rows, k=5, seed=0, features=("max_fp32_tensor", "island_count")
+    )
+    assert report["features"] == ["max_fp32_tensor", "island_count"]
+    assert report["out_of_sample"]["cost_model_mape"] < report["out_of_sample"]["additive_mape"]
+
+
+def test_p29_feature_subset_with_a_missing_value_raises():
+    """A row that lacks a selected feature must not be silently treated as zero."""
+    rows = [
+        {"additive_pred_us": 1000.0, "max_fp32_tensor": 10, "measured_p50_us": 1010.0}
+    ]
+    with pytest.raises(KeyError, match="island_count"):
+        cost_model.fit_linear_model(rows, ("max_fp32_tensor", "island_count"))

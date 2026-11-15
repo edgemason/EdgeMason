@@ -102,6 +102,13 @@ class LookupTable:
     # Raw (unoptimized) boundary table, used to cancel the model input/output
     # conversions when extracting P2.7 seam features.
     int8_raw_boundary: dict[str, BoundaryEntry] = field(default_factory=dict)
+    # P2.9: layer names present in only one precision under optimization (e.g.
+    # an `Add` ORT fuses into a `Conv` in fp32 but keeps as `QLinearAdd` in
+    # int8). These are excluded from `layers`/the config vocabulary; recorded
+    # here so a human can see which layers were dropped and why.
+    unmatched: dict[str, tuple[str, ...]] = field(
+        default_factory=lambda: {"fp32_only": (), "int8_only": ()}
+    )
 
 
 class LookupSanityError(RuntimeError):
@@ -354,6 +361,56 @@ def calibrate_lookup(
     }
 
 
+def _shared_layer_timings(
+    fp32_compute: Mapping[str, ComputeEntry],
+    int8_compute: Mapping[str, ComputeEntry],
+) -> tuple[dict[str, LayerTiming], dict[str, tuple[str, ...]]]:
+    """Intersect fp32 and int8 compute tables by canonical layer name.
+
+    ONNX Runtime fuses nodes differently per precision (e.g. an `Add` folded
+    into a `Conv` in fp32 but kept as a separate `QLinearAdd` in int8), so a
+    layer surviving in only one precision cannot be attributed a timing in
+    the other. Only the shared intersection, keyed by the fp32-style name, is
+    usable by the additive lookup; the rest are reported as unmatched.
+    Raises if the intersection is empty -- that is a real integrity failure,
+    not a partial match to degrade gracefully from.
+    """
+    int8_by_name: dict[str, ComputeEntry] = {}
+    for name, entry in int8_compute.items():
+        canonical = name[: -len(_QUANT_SUFFIX)] if name.endswith(_QUANT_SUFFIX) else name
+        if canonical in int8_by_name:
+            raise RuntimeError(
+                f"lookup build found two int8 layers for {canonical!r}; "
+                "refusing to build an ambiguous table"
+            )
+        int8_by_name[canonical] = entry
+
+    matched = set(fp32_compute) & set(int8_by_name)
+    if not matched:
+        raise RuntimeError(
+            "lookup build matched no layer between fp32 and int8 under "
+            "optimization; cannot build an additive lookup"
+        )
+    layers: dict[str, LayerTiming] = {
+        name: LayerTiming(
+            fp32_us=float(fp32_compute[name]["avg_us"]),
+            int8_us=float(int8_by_name[name]["avg_us"]),
+        )
+        for name in fp32_compute
+        if name in matched
+    }
+    fp32_only = tuple(sorted(set(fp32_compute) - matched))
+    int8_only = tuple(
+        sorted(
+            name
+            for name in int8_compute
+            if (name[: -len(_QUANT_SUFFIX)] if name.endswith(_QUANT_SUFFIX) else name)
+            not in matched
+        )
+    )
+    return layers, {"fp32_only": fp32_only, "int8_only": int8_only}
+
+
 def build_lookup_table(
     model_path: str,
     calibration_data: CalibrationData,
@@ -386,36 +443,14 @@ def build_lookup_table(
     if not fp32_table["compute"] or not int8_table["compute"]:
         raise RuntimeError("lookup build produced an empty compute table")
 
-    int8_by_name: dict[str, ComputeEntry] = {}
-    for name, entry in int8_table["compute"].items():
-        canonical = name[: -len(_QUANT_SUFFIX)] if name.endswith(_QUANT_SUFFIX) else name
-        if canonical in int8_by_name:
-            raise RuntimeError(
-                f"lookup build found two int8 layers for {canonical!r}; "
-                "refusing to build an ambiguous table"
-            )
-        int8_by_name[canonical] = entry
-
-    # Optimization fuses and removes nodes, so every layer that survives in one
-    # model must survive in both. A partial match means an attribution we cannot
-    # make honestly, so stop instead of silently dropping the layer (Amendment A).
-    fp32_only = sorted(set(fp32_table["compute"]) - set(int8_by_name))
-    int8_only = sorted(set(int8_by_name) - set(fp32_table["compute"]))
-    if fp32_only or int8_only:
-        raise RuntimeError(
-            "lookup build could not map every layer between fp32 and int8 under "
-            f"optimization (fp32-only={fp32_only[:5]}, int8-only={int8_only[:5]})"
-        )
-
-    layers: dict[str, LayerTiming] = {
-        name: LayerTiming(
-            fp32_us=float(entry["avg_us"]),
-            int8_us=float(int8_by_name[name]["avg_us"]),
-        )
-        for name, entry in fp32_table["compute"].items()
-    }
-    if not layers:
-        raise RuntimeError("lookup build matched no layers between fp32 and int8")
+    # Optimization fuses and removes nodes differently per precision (P2.9: an
+    # `Add` folded into a `Conv` in fp32 but kept as `QLinearAdd` in int8 is the
+    # common case on skip-connection architectures). Only the shared
+    # intersection is usable by the additive lookup; the rest are recorded as
+    # `unmatched` and excluded from the config vocabulary, not fatal.
+    layers, unmatched = _shared_layer_timings(
+        fp32_table["compute"], int8_table["compute"]
+    )
 
     fp32_measured_us = _measure_pure_model(
         fp32_path,
@@ -462,6 +497,7 @@ def build_lookup_table(
         int8_raw_boundary=cost_model.fetch_raw_boundary(
             int8_path, work / "features", "lookup_int8"
         ),
+        unmatched=unmatched,
     )
 
 
@@ -537,6 +573,9 @@ def run_config(
         "seam_count": None,
         "seam_bytes": None,
         "stranded_fp32_bytes": None,
+        "max_fp32_tensor": None,
+        "island_count": None,
+        "max_seam_resolution": None,
         "measured_p50_us": None,
         "measured_p90_us": None,
         # Deliberately outside the try: a lookup mismatch must stop the sweep.
@@ -588,6 +627,9 @@ def run_config(
         )
         row["seam_bytes"] = features.seam_bytes
         row["stranded_fp32_bytes"] = features.stranded_fp32_bytes
+        row["max_fp32_tensor"] = features.max_fp32_tensor
+        row["island_count"] = features.island_count
+        row["max_seam_resolution"] = features.max_seam_resolution
 
     return row
 
