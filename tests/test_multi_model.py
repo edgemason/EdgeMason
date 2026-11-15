@@ -71,7 +71,10 @@ def test_leave_one_model_out_recovers_known_coefficients():
     candidate = report["candidates"]["full"]
     assert candidate["pooled_mape"] == pytest.approx(0.0, abs=1e-12)
     assert set(candidate["per_model_mape"]) == set(datasets)
-    assert all(value == pytest.approx(0.0, abs=1e-12) for value in candidate["per_model_mape"].values())
+    assert all(
+        value == pytest.approx(0.0, abs=1e-12)
+        for value in candidate["per_model_mape"].values()
+    )
     for fold in candidate["folds"]:
         coefficients = fold["coefficients"]
         assert coefficients["seam_bytes"] == pytest.approx(0.002, rel=1e-9)
