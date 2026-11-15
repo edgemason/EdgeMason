@@ -581,3 +581,197 @@ geometry features. All 150 rows are `status: ok`.
 | `cfg_147` | 22 | yes | 16 | 1,756,240 | 3,049,408 | 5653 | 5742 | 3952 | ok |
 | `cfg_148` | 12 | no | 12 | 1,724,376 | 1,219,768 | 2980 | 3140 | 2860 | ok |
 | `cfg_149` | 11 | yes | 7 | 789,360 | 1,644,416 | 3179 | 3262 | 3941 | ok |
+
+## P2.9 multi-model sweep (2026-11-15): no candidate beats additive pooled or LOO; the seam mechanism does not recur
+
+**Result: no-win, and the mechanism is architecture-specific.** P2.7 and P2.8 tested the graph-aware
+placement features on one architecture (SqueezeNet) with within-model CV. This block runs the same
+sweep protocol on three more architectures and validates with **pooled leave-one-model-out**
+(fit on the other architectures, predict the held-out one) — the real generalisation test the spec
+called for. On the pooled held-out rows, **additive (14.9% MAPE) beats every one of the six
+pre-declared candidates**; the best alternative (`p2.7`, seam+stranded bytes) is at 28.8%, nearly
+double. No candidate wins in any single held-out fold either. The seam-at-high-resolution mechanism
+that motivated the P2.7/P2.8 features is also not architecture-general: it recurs in SqueezeNet
+(where it was discovered) but is absent — and numerically reversed — in MobileNetV2 and ResNet-50.
+Per spec §9, this is reported as the finding; no feature was added, no model dropped, and no seed
+changed after seeing these numbers.
+
+### Protocol
+
+Host: Intel Core i7-13620H (`x86_64`), ONNX Runtime 1.27.0, CPU EP, 1 intra-op and 1 inter-op
+thread (same host as P2.6/P2.7). Calibration: 8 deterministic random `(8, 3, 224, 224)` `float32`
+images, `numpy.random.default_rng(0)` — identical across every architecture (the P2.7 dataset).
+Sweep: `seed=0`, `target=150`, 10 warm-up + 100 timed runs, 2 s time budget, isolated (fresh
+process) measurement — `sweep_runner.run_sweep` unchanged.
+
+**Base-graph preprocessing (spec §2).** The TorchVision exports (`mobilenetv2`, `resnet50`,
+`shufflenet-v2-13`) carry a dynamic `batch_size` input dim; `cost_model.build_geometry` cannot
+count elements of a symbolic dim and raises (by design — never fabricate a tensor size). Per spec,
+each model's batch dim was fixed to `1` and `quant_pre_process` was run once, producing a single
+static base model that the sweep, the lookup, and the geometry pass all consumed, so vocabulary
+names and shape names agree. `squeezenet1.1-13` already ships with a static batch dim
+(`[1, 3, 224, 224]`); it was still re-run through the same preprocessing path for protocol
+uniformity across the core set, and reproduced the P2.7 vocabulary exactly (39 layers survive the
+lookup intersection — identical to the P2.7 section above).
+
+### Models run and the one omission
+
+| model | rows | ok | failed | vocabulary (lookup-intersected) | measured p50 range (µs) |
+|---|---:|---:|---:|---:|---:|
+| `squeezenet1.1` | 150 | 150 | 0 | 39 | 2,005 – 9,864 |
+| `mobilenetv2` | 150 | 150 | 0 | 54 | 2,915 – 6,595 |
+| `resnet50` | 150 | 150 | 0 | 56 | 17,192 – 62,266 |
+| `shufflenet-v2` | — | — | — | — | **did not complete** |
+
+**`shufflenet-v2-13` did not complete and is omitted from the core set, per spec §9's last row.**
+Its lookup build fails before a single config is swept: `_fetch_tables`/`fetch_profile` raises
+`ValueError: compute node '341_nchwc' does not match ONNX node 'Relu_2' (Relu)` while reconciling
+the pure-fp32 profile under the benchmark's `ORT_ENABLE_ALL` regime. ONNX Runtime's NCHWC
+transformer renames/fuses a `Relu` into a node ORT's profiler reports as `341_nchwc`, and
+`api/optimizer/fetcher.py`'s compute-node reconciliation cannot map that name back to the ONNX
+graph. This reproduces with the raw model (`shufflenet-v2-13.onnx` already has a static batch dim,
+so the P2.9 preprocessing step is not the cause) and is an `api/optimizer/fetcher.py` internals
+issue — explicitly out of scope for this spec (§6: "fetcher/quantizer internals, no signature or
+behaviour change"). **The pooled LOO below therefore uses exactly three architectures
+(`squeezenet1.1`, `mobilenetv2`, `resnet50`), not the four pre-declared**; this is reported rather
+than patched.
+
+Because one of the four pre-declared core sweeps did not finish, the optional `resnet18-v1-13`
+external check (spec §2, gated on "the four core sweeps complete with time to spare") was **not
+run** — its precondition was not met.
+
+### Primary validation: pooled leave-one-model-out
+
+Three folds (hold out `squeezenet1.1`, `mobilenetv2`, or `resnet50`; fit on the other two's 300
+usable rows; predict the held-out model's 150). Every row is scored exactly once; 450 rows total,
+0 failed (B-59: none of the 450 configs across the three models failed to build/run).
+
+| candidate | features | pooled MAPE | additive MAPE (same rows) |
+|---|---|---:|---:|
+| `additive` | — | **14.9%** | 14.9% |
+| `p2.7` | seam_bytes, stranded_fp32_bytes | 28.8% | 14.9% |
+| `max_fp32` | max_fp32_tensor | 29.4% | 14.9% |
+| `full` | all five | 38.3% | 14.9% |
+| `islands` | island_count | 41.3% | 14.9% |
+| `max_seam` | max_seam_resolution | 41.5% | 14.9% |
+
+Additive wins pooled by a wide margin over every candidate — the next best (`p2.7`) is **nearly
+double** additive's error. All six are reported, as the spec requires, not just the best.
+
+**Per-model held-out MAPE** (which architecture each candidate is worst/best on):
+
+| candidate | squeezenet1.1 held out | mobilenetv2 held out | resnet50 held out |
+|---|---:|---:|---:|
+| `additive` | 21.1% | 6.6% | 17.0% |
+| `p2.7` | 30.5% | 37.2% | 18.7% |
+| `full` | 32.0% | 55.9% | 26.9% |
+
+Additive is the better predictor for every held-out architecture individually, not just pooled.
+
+**Per-fold coefficients (candidate `p2.7`, trained on the other two architectures):**
+
+| held-out fold | n train / test | α (seam, µs/elem) | β (stranded, µs/elem) | fold MAPE | additive MAPE |
+|---|---:|---:|---:|---:|---:|
+| `squeezenet1.1` | 300 / 150 | −1.228e−3 | +9.626e−4 | 30.5% | 21.1% |
+| `mobilenetv2` | 300 / 150 | −1.597e−3 | +1.452e−3 | 37.2% | 6.6% |
+| `resnet50` | 300 / 150 | −5.323e−5 | +2.651e−4 | 18.7% | 17.0% |
+
+`α` stays negative across all three folds but swings 30× in magnitude (−5.3e−5 … −1.6e−3, std
+6.6e−4); `β` swings 5× (2.65e−4 … 1.45e−3, std 4.9e−4). Per spec §9 ("coefficients swing across
+held-out-model folds → report it"), this is reported as instability, not patched.
+
+**Per-fold coefficients (candidate `full`, all five features) show outright sign flips**, the
+clearest collinearity/under-identification signal in this block:
+
+| held-out fold | `seam_bytes` | `stranded_fp32_bytes` | `max_fp32_tensor` | `island_count` | `max_seam_resolution` |
+|---|---:|---:|---:|---:|---:|
+| `squeezenet1.1` | −1.374e−3 | +1.342e−3 | **−1.898e−3** | −109.2 | **+2.705e−3** |
+| `mobilenetv2` | −1.060e−3 | +1.194e−3 | **+1.109e−3** | −261.3 | **+1.405e−3** |
+| `resnet50` | +9.895e−4 | +1.189e−4 | +1.208e−3 | −126.7 | **−2.161e−3** |
+
+`seam_bytes` flips sign across folds (resnet50 positive, the others negative); `max_fp32_tensor`
+and `max_seam_resolution` each flip sign on at least one fold. `island_count` keeps its sign but
+ranges from −109 to −261 (std 68). A linear model that cannot agree on the sign of its own
+coefficients from one architecture to the next is not identifying a real effect — it is overfitting
+each training pair's accidental correlations.
+
+### Secondary (descriptive only): within-model 5-fold CV
+
+Per spec §5 this is descriptive only and **does not decide the result** — and here it visibly
+disagrees with the primary LOO protocol, which is exactly why the spec demotes it. `k=5`, `seed=0`,
+same protocol as P2.7 §2, run independently per model:
+
+| model | additive | `p2.7` | `max_fp32` | `islands` | `max_seam` | `full` |
+|---|---:|---:|---:|---:|---:|---:|
+| `squeezenet1.1` | 21.1% | 24.9% | 24.4% | 26.0% | 26.5% | 21.1% |
+| `mobilenetv2` | 6.6% | 5.8% | 6.6% | 6.7% | 6.8% | **4.4%** |
+| `resnet50` | 17.0% | **7.7%** | 13.1% | **9.1%** | 10.4% | **7.4%** |
+
+Only `squeezenet1.1` reproduces the P2.7 no-win within-model. On `mobilenetv2` and especially
+`resnet50`, several candidates *beat* additive within-model by a wide margin (`p2.7` nearly halves
+ResNet-50's error, 17.0% → 7.7%). This is the overfitting the pooled LOO above is designed to
+catch: fit and test folds drawn from the *same* architecture share its specific graph topology, so
+a feature can fit that architecture's idiosyncratic residual pattern without encoding anything that
+transfers. The LOO result (no candidate wins pooled or per-model, above) is the one that counts;
+this table is reported only because the spec requires it for continuity with P2.7/P2.8, and because
+the disagreement itself is informative about why LOO — not within-model CV — is the primary
+protocol.
+
+### Mechanism test: does the seam-at-high-resolution effect recur?
+
+Head = the vocabulary layer (lookup-intersected, i.e. the set configs could actually place) with
+the largest output tensor; ties break on graph order. Configs with the head fp32 split into
+**contiguous** (the next excludable layer in graph order is also fp32 — the seam is pushed past the
+head) and **stranded** (the next excludable layer is int8 — the seam sits at the head's
+high-resolution output). This is the P2.7 `conv0` effect, generalised to any architecture's largest
+tensor and tested without a hardcoded layer name.
+
+| model | head | next layer | contiguous n / median p50 (µs) / median residual (µs) | stranded n / median p50 (µs) / median residual (µs) | stranded ÷ contiguous (p50) |
+|---|---|---|---|---|---:|
+| `squeezenet1.1` | `squeezenet0_conv0_fwd` | `squeezenet0_pool0_fwd` | 24 / 5,373 / +851 | 35 / 5,524 / **+3,478** | **1.03** |
+| `mobilenetv2` | `/features/features.2/conv/conv.0/conv.0.0/Conv` | `/features/features.2/conv/conv.1/conv.1.0/Conv` | 17 / 5,548 / +431 | 32 / 4,083 / +102 | **0.74** |
+| `resnet50` | `/conv1/Conv` | `/maxpool/MaxPool` | 26 / 49,282 / −3,921 | 39 / 30,060 / −1,982 | **0.61** |
+
+**The mechanism recurs for SqueezeNet (where it was discovered) and does not recur for MobileNetV2
+or ResNet-50 — it is numerically reversed in both.** In SqueezeNet, stranding the head costs 4×
+more residual than keeping it contiguous (+3,478 µs vs +851 µs), matching the P2.7 finding
+(`cfg_025` vs `cfg_026` in that section). In MobileNetV2 and ResNet-50, the **stranded** group is
+*faster*, not slower, both in raw p50 (ratio < 1) and in residual (MobileNetV2: +102 µs stranded vs
++431 µs contiguous; ResNet-50: both negative, i.e. additive over-predicts both groups, and
+over-predicts the contiguous group *more*). Per spec §9 ("the mechanism holds for some
+architectures and not others → report the family split — it is a publishable result"), this family
+split is reported as-is: the effect that motivated the P2.7/P2.8 feature family looks like a
+SqueezeNet-specific artifact (its first conv is an isolated, very-high-resolution single-channel
+bottleneck feeding directly into a pool; MobileNetV2's and ResNet-50's first conv feeds a much
+larger channel count before any resolution drop, so "stranding" it does not isolate a comparably
+expensive region), not a general placement law.
+
+### Integrity statement
+
+Single pre-declared analysis per spec §4/§5: the six candidates, the LOO protocol, and the
+mechanism split were fixed before the sweep ran. All three completed sweeps are 150/150 `ok`, 0
+failed (B-59 — no row was dropped because none failed). `shufflenet-v2-13`'s sweep did not complete
+for a documented, out-of-scope reason (`fetcher.py` NCHWC-rename reconciliation) and is excluded
+from the core LOO set rather than silently backfilled; the optional `resnet18-v1-13` check was
+skipped because its precondition (all four core sweeps completing) was not met. No candidate beats
+additive pooled or per-model; no feature was added, no model dropped from the fit, and no seed
+changed after seeing these numbers.
+
+**Reproduce** (from the worktree root; registers are the durable copy under `docs/research/data/p2.9/`):
+
+```bash
+uv run python -m api.optimizer.multi_model \
+  --register squeezenet1.1=docs/research/data/p2.9/squeezenet1.1.jsonl \
+  --register mobilenetv2=docs/research/data/p2.9/mobilenetv2.jsonl \
+  --register resnet50=docs/research/data/p2.9/resnet50.jsonl \
+  --base-model squeezenet1.1=<preprocessed squeezenet1.1 base model> \
+  --base-model mobilenetv2=<preprocessed mobilenetv2 base model> \
+  --base-model resnet50=<preprocessed resnet50 base model> \
+  --report docs/research/data/p2.9/report.json
+```
+
+The preprocessed base models are regenerated by fixing each TorchVision export's batch dim to `1`
+and running `onnxruntime.quantization.shape_inference.quant_pre_process` once (`skip_symbolic_shape=True`);
+they are not committed (`temp_models/` is gitignored, consistent with every other sweep artifact).
+`docs/research/data/p2.9/report.json` is the full machine-readable report (pooled LOO + per-fold
+coefficients/stability + mechanism table) this section's numbers were read from.

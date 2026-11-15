@@ -28,6 +28,7 @@ import statistics
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 
@@ -255,18 +256,33 @@ def mechanism_table(
 
 
 def collect_model_metadata(
-    model_path: str, *, work_dir: str | Path = "temp_models/multi_model/metadata"
+    model_path: str,
+    rows: Sequence[Mapping[str, object]],
+    *,
+    work_dir: str | Path = "temp_models/multi_model/metadata",
 ) -> dict[str, object]:
     """Vocabulary (graph order) and layer sizes for the mechanism table.
 
-    Reuses the same lower-level calls `sweep_runner.run_sweep` makes
-    (`Quantizer.excludable_node_names`, `cost_model.build_geometry`) so the
-    layer names agree with the ones recorded in a register's `fp32_nodes`.
+    `quantizer.excludable_node_names` lists every op type ONNX Runtime *can*
+    quantize, but `run_sweep`'s actual config vocabulary is the narrower
+    intersection with the additive lookup: a layer ORT fuses away in one
+    precision (e.g. a Relu folded into its Conv under fp32) never gets a
+    lookup entry and so is never offered to `generate_decorrelated_configs`.
+    Taking the union of `fp32_nodes` actually recorded in `rows` recovers
+    that same narrower set without rebuilding the lookup table, so `head`
+    and `next_layer` below are chosen from layers that configs could
+    actually place, not from the full quantizable-op superset.
     """
-    quantizer = Quantizer(str(Path(work_dir) / "models"))
+    work = Path(work_dir) / "models"
+    work.mkdir(parents=True, exist_ok=True)
+    quantizer = Quantizer(str(work))
     fp32_path = quantizer.create_fp32(model_path)
     geometry = cost_model.build_geometry(fp32_path)
-    vocabulary = quantizer.excludable_node_names(model_path)
+    full_vocabulary = quantizer.excludable_node_names(model_path)
+    used: set[str] = set()
+    for row in rows:
+        used.update(cast("list[str]", row.get("fp32_nodes") or []))
+    vocabulary = [name for name in full_vocabulary if name in used]
     layer_sizes = cost_model.layer_output_elements(geometry, vocabulary)
     return {"vocabulary": vocabulary, "layer_sizes": layer_sizes}
 
@@ -307,7 +323,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     mechanism_report: dict[str, dict] = {}
     base_models = _parse_named_paths(args.base_model)
     if base_models:
-        metadata = {name: collect_model_metadata(path) for name, path in base_models.items()}
+        metadata = {
+            name: collect_model_metadata(path, datasets[name])
+            for name, path in base_models.items()
+        }
         mechanism_report = mechanism_table(
             {name: datasets[name] for name in metadata}, metadata
         )
