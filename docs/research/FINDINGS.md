@@ -757,6 +757,49 @@ skipped because its precondition (all four core sweeps completing) was not met. 
 additive pooled or per-model; no feature was added, no model dropped from the fit, and no seed
 changed after seeing these numbers.
 
+### Confirmatory (2026-11-15, in-session sandbox): nonlinear models also lose — the lever is exhausted
+
+The six pre-declared candidates are all linear. Before concluding, the last untried lever — a
+**nonlinear** correction that can learn feature interactions automatically — was tested under the
+*same* pooled leave-one-model-out protocol. To give it the best honest chance, the target was the
+**fractional** residual `measured / additive − 1` (so ResNet-50's ~30,000 µs latencies do not drown
+SqueezeNet's ~5,000 µs ones), and the prediction was `additive × (1 + r̂)`. Features: the same five
+geometry terms plus `seam_count`. No hyperparameter was tuned on a held-out fold.
+
+| model (LOO, fractional-residual correction) | pooled MAPE | vs additive 14.9% |
+|---|---:|---:|
+| **additive (baseline)** | **14.9%** | — |
+| Gradient-boosted trees (200 × depth 3, lr 0.05) | 26.5% | worse |
+| Random forest (300 × depth 6) | 28.4% | worse |
+| Gradient-boosted trees (100 × depth 2, lr 0.10) | 29.5% | worse |
+
+The trees lose the same way the linear models do, and for the same reason: they learn a correction
+from two architectures and then **wreck the third** (every tree variant lands ResNet-50 at
+0.42–0.53 held-out MAPE). They can shave SqueezeNet slightly (0.197 vs 0.211) because they partly
+memorise SqueezeNet-like residual shapes from training — but that does not transfer, which is the
+whole point of the LOO test.
+
+**Root cause, stated once (defensible in one sentence):** the placement penalty *sign-flips across
+architectures* (mechanism table above: stranding the head is +3,478 µs on SqueezeNet, but cheaper
+on MobileNetV2 and ResNet-50). The sign is a property of the **kernel/fusion implementation** — does
+ONNX Runtime have a fused INT8 path for *that* op — not of the graph geometry. Geometry features
+(tensor sizes, seam counts, island counts) are blind to it, so **no model of any class, linear or
+nonlinear, can learn a geometry→penalty map that transfers to an unseen architecture.** This is not
+a data-size or feature-engineering gap; it is an information gap in the feature space.
+
+> **── Decision (2026-11-15): stop optimising the graph-aware cost model. ──**
+> The regression-on-geometry approach is **exhausted and proven unable to beat additive** out of
+> sample (linear single-feature, linear multi-feature, and nonlinear trees all lose pooled and
+> per-model LOO). Further feature engineering on the same geometry inputs would be p-hacking against
+> a known sign-flip wall. **What we keep as the result:** (1) the additive per-layer model
+> generalises to unseen architectures at ~15% MAPE with zero fitting — a usable baseline; (2) the
+> topology-aware correction is a **negative result** — the placement penalty is architecture-/kernel-
+> specific, not a graph-geometry law, so it cannot be captured by a portable cost model. The only
+> genuinely different path that could turn positive is **direct microbenchmarking of the
+> layout-conversion/reorder kernels** (measure the per-op conversion cost instead of inferring it
+> from tensor size) — a separate instrumentation project (prior "option (a)"), not continued tuning
+> of this model, and better suited to the long-run venue than the near-term benchmark paper.
+
 **Reproduce** (from the worktree root; registers are the durable copy under `docs/research/data/p2.9/`):
 
 ```bash
