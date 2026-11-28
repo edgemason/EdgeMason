@@ -1,0 +1,241 @@
+name: P2.10 cross-hardware sweep
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_configs:
+        description: "Mixed-precision configs per (device, model); P2.9 used 150."
+        required: false
+        default: "150"
+      models_core:
+        description: "Comma-separated models to sweep on every runner."
+        required: false
+        default: "squeezenet1.1,mobilenetv2,resnet50"
+      models_arm_extra:
+        description: "Extra models to attempt on ARM-only runners (spec §6.5 — shufflenet retry)."
+        required: false
+        default: "shufflenet-v2-13"
+
+jobs:
+  prep:
+    name: Prepare shared ONNX artefacts (x86, once)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      sha_manifest: ${{ steps.sha.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install prep deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision || pip install torch torchvision
+          pip install onnx==1.16.0 onnxruntime==1.27.0 numpy==1.26.4
+      - name: Prepare models + calibration
+        run: |
+          mkdir -p prep
+          python scripts/prepare_p210_models.py --out prep/ \
+            --models squeezenet1.1,mobilenetv2,resnet50,shufflenet-v2-13
+      - name: Record manifest hash
+        id: sha
+        run: |
+          echo "manifest=$(sha256sum prep/manifest.json | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          cat prep/manifest.json
+      - name: Upload prep artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: p210-prep
+          path: prep/
+          retention-days: 7
+
+  sweep_core:
+    name: "sweep | ${{ matrix.hw.tag }} | ${{ matrix.model }}"
+    needs: prep
+    strategy:
+      fail-fast: false
+      matrix:
+        hw:
+          - { os: ubuntu-latest,     tag: github_x86_64 }
+          - { os: ubuntu-24.04-arm,  tag: github_arm64_linux }
+          - { os: macos-latest,      tag: github_macos_arm64 }
+        model: [squeezenet1.1, mobilenetv2, resnet50]
+    runs-on: ${{ matrix.hw.os }}
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install sweep deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install onnx==1.16.0 onnxruntime==1.27.0 numpy==1.26.4
+      - name: Fetch prep artefact
+        uses: actions/download-artifact@v4
+        with:
+          name: p210-prep
+          path: prep/
+      - name: Report runner
+        run: |
+          python -c "import platform, onnxruntime as ort, os; print('platform:', platform.platform()); print('machine:', platform.machine()); print('processor:', platform.processor()); print('ort:', ort.__version__); print('providers:', ort.get_available_providers()); print('cpu_count:', os.cpu_count())"
+      - name: Run sweep
+        env:
+          OMP_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          ORT_NUM_THREADS: "1"
+          PYTHONHASHSEED: "0"
+        run: |
+          python scripts/run_p210_sweep.py \
+            --prep-dir prep/ \
+            --model ${{ matrix.model }} \
+            --hardware-tag ${{ matrix.hw.tag }} \
+            --target ${{ github.event.inputs.target_configs || '150' }}
+      - name: Upload register
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p210-sweep-${{ matrix.hw.tag }}-${{ matrix.model }}
+          path: docs/research/data/p2.10/${{ matrix.hw.tag }}/
+          retention-days: 7
+
+  sweep_arm_extra:
+    name: "sweep (arm extra) | ${{ matrix.hw.tag }} | ${{ matrix.model }}"
+    needs: prep
+    strategy:
+      fail-fast: false
+      matrix:
+        hw:
+          - { os: ubuntu-24.04-arm,  tag: github_arm64_linux }
+          - { os: macos-latest,      tag: github_macos_arm64 }
+        model: [shufflenet-v2-13]
+    runs-on: ${{ matrix.hw.os }}
+    timeout-minutes: 350
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install sweep deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install onnx==1.16.0 onnxruntime==1.27.0 numpy==1.26.4
+      - name: Fetch prep artefact
+        uses: actions/download-artifact@v4
+        with:
+          name: p210-prep
+          path: prep/
+      - name: Run sweep (may hit the P2.9 NCHWc reconciliation failure)
+        env:
+          OMP_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          ORT_NUM_THREADS: "1"
+          PYTHONHASHSEED: "0"
+        run: |
+          python scripts/run_p210_sweep.py \
+            --prep-dir prep/ \
+            --model ${{ matrix.model }} \
+            --hardware-tag ${{ matrix.hw.tag }} \
+            --target ${{ github.event.inputs.target_configs || '150' }}
+      - name: Upload register (even on failure)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p210-sweep-${{ matrix.hw.tag }}-${{ matrix.model }}
+          path: docs/research/data/p2.10/${{ matrix.hw.tag }}/
+          retention-days: 7
+
+  analysis:
+    name: "analysis | ${{ matrix.hw.tag }}"
+    needs: [sweep_core, sweep_arm_extra]
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        hw:
+          - { os: ubuntu-latest, tag: github_x86_64 }
+          - { os: ubuntu-latest, tag: github_arm64_linux }
+          - { os: ubuntu-latest, tag: github_macos_arm64 }
+    runs-on: ${{ matrix.hw.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install onnx==1.16.0 onnxruntime==1.27.0 numpy==1.26.4
+      - name: Fetch prep artefact
+        uses: actions/download-artifact@v4
+        with:
+          name: p210-prep
+          path: prep/
+      - name: Collect this device's registers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: p210-sweep-${{ matrix.hw.tag }}-*
+          path: _dl/
+          merge-multiple: true
+      - name: Lay out registers
+        run: |
+          set -euxo pipefail
+          dest=docs/research/data/p2.10/${{ matrix.hw.tag }}
+          mkdir -p "$dest"
+          find _dl -type f -name "*.jsonl" -exec cp -v {} "$dest/" \;
+          find _dl -type f -name "*.env.json" -exec cp -v {} "$dest/" \;
+          ls -la "$dest"
+      - name: Run per-device analysis
+        run: |
+          python scripts/run_p210_analysis.py \
+            --device-dir docs/research/data/p2.10/${{ matrix.hw.tag }} \
+            --prep-dir prep/
+      - name: Upload per-device report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p210-report-${{ matrix.hw.tag }}
+          path: docs/research/data/p2.10/${{ matrix.hw.tag }}/
+          retention-days: 30
+
+  rollup:
+    name: Cross-hardware roll-up
+    needs: analysis
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy==1.26.4
+      - name: Collect all per-device reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: p210-report-*
+          path: _dl/
+      - name: Lay out reports
+        run: |
+          set -euxo pipefail
+          mkdir -p docs/research/data/p2.10
+          for d in _dl/p210-report-*; do
+            tag="${d##*p210-report-}"
+            mkdir -p "docs/research/data/p2.10/$tag"
+            cp -r "$d"/* "docs/research/data/p2.10/$tag/" || true
+          done
+          ls -laR docs/research/data/p2.10
+      - name: Roll up
+        run: python scripts/run_p210_rollup.py --root docs/research/data/p2.10
+      - name: Upload roll-up
+        uses: actions/upload-artifact@v4
+        with:
+          name: p210-rollup
+          path: docs/research/data/p2.10/
+          retention-days: 90
