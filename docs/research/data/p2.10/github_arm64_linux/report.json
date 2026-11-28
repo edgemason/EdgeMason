@@ -1,0 +1,431 @@
+{
+  "leave_one_model_out": {
+    "candidates": {
+      "additive": {
+        "additive_mape_pooled": 0.13756294029638247,
+        "coefficients": {},
+        "features": [],
+        "folds": [
+          {
+            "additive_mape": 0.10132194500497102,
+            "coefficients": {},
+            "held_out_model": "mobilenetv2",
+            "mape": 0.10132194500497102,
+            "n_test": 150,
+            "n_train": 300
+          },
+          {
+            "additive_mape": 0.20634250416203925,
+            "coefficients": {},
+            "held_out_model": "resnet50",
+            "mape": 0.20634250416203925,
+            "n_test": 150,
+            "n_train": 300
+          },
+          {
+            "additive_mape": 0.1050243717221371,
+            "coefficients": {},
+            "held_out_model": "squeezenet1.1",
+            "mape": 0.1050243717221371,
+            "n_test": 150,
+            "n_train": 300
+          }
+        ],
+        "n_scored": 450,
+        "per_model_mape": {
+          "mobilenetv2": 0.10132194500497102,
+          "resnet50": 0.20634250416203925,
+          "squeezenet1.1": 0.1050243717221371
+        },
+        "pooled_mape": 0.13756294029638247,
+        "stability": {}
+      },
+      "full": {
+        "additive_mape_pooled": 0.13756294029638247,
+        "coefficients": {
+          "island_count": -639.1096150384556,
+          "max_fp32_tensor": -0.004079725819516409,
+          "max_seam_resolution": 0.004943810984656667,
+          "seam_bytes": -0.002007371201881426,
+          "stranded_fp32_bytes": 0.002955278689543744
+        },
+        "features": [
+          "seam_bytes",
+          "stranded_fp32_bytes",
+          "max_fp32_tensor",
+          "island_count",
+          "max_seam_resolution"
+        ],
+        "folds": [
+          {
+            "additive_mape": 0.10132194500497102,
+            "coefficients": {
+              "island_count": -1185.6911654491423,
+              "max_fp32_tensor": -0.00399072789464118,
+              "max_seam_resolution": 0.006221461230233152,
+              "seam_bytes": -0.0023740487605262636,
+              "stranded_fp32_bytes": 0.0038919290037959697
+            },
+            "held_out_model": "mobilenetv2",
+            "mape": 0.7111629618455303,
+            "n_test": 150,
+            "n_train": 300
+          },
+          {
+            "additive_mape": 0.20634250416203925,
+            "coefficients": {
+              "island_count": -212.7819142805912,
+              "max_fp32_tensor": 0.0004325913523894718,
+              "max_seam_resolution": -0.0012973197105763355,
+              "seam_bytes": 0.0005916202882690875,
+              "stranded_fp32_bytes": 0.00037240483486342677
+            },
+            "held_out_model": "resnet50",
+            "mape": 0.2169745109419096,
+            "n_test": 150,
+            "n_train": 300
+          },
+          {
+            "additive_mape": 0.1050243717221371,
+            "coefficients": {
+              "island_count": -518.8557653856333,
+              "max_fp32_tensor": -0.00868104091629752,
+              "max_seam_resolution": 0.009907291434313185,
+              "seam_bytes": -0.004239685133387102,
+              "stranded_fp32_bytes": 0.004601502229971835
+            },
+            "held_out_model": "squeezenet1.1",
+            "mape": 0.3625701568443366,
+            "n_test": 150,
+            "n_train": 300
+          }
+        ],
+        "n_scored": 450,
+        "per_model_mape": {
+          "mobilenetv2": 0.7111629618455303,
+          "resnet50": 0.2169745109419096,
+          "squeezenet1.1": 0.3625701568443366
+        },
+        "pooled_mape": 0.4302358765439255,
+        "stability": {
+          "island_count": {
+            "max": -212.7819142805912,
+            "min": -1185.6911654491423,
+            "std": 406.1886622573148
+          },
+          "max_fp32_tensor": {
+            "max": 0.0004325913523894718,
+            "min": -0.00868104091629752,
+            "std": 0.0037211569666066023
+          },
+          "max_seam_resolution": {
+            "max": 0.009907291434313185,
+            "min": -0.0012973197105763355,
+            "std": 0.004662625893890112
+          },
+          "seam_bytes": {
+            "max": 0.0005916202882690875,
+            "min": -0.004239685133387102,
+            "std": 0.001989341154476598
+          },
+          "stranded_fp32_bytes": {
+            "max": 0.004601502229971835,
+            "min": 0.00037240483486342677,
+            "std": 0.0018491983042604842
+          }
+        }
+      },
+      "islands": {
+        "additive_mape_pooled": 0.13756294029638247,
+        "coefficients": {
+          "island_count": -539.3183666622464
+        },
+        "features": [
+          "island_count"
+        ],
+        "folds": [
+          {
+            "additive_mape": 0.10132194500497102,
+            "coefficients": {
+              "island_count": -898.9547529428688
+            },
+            "held_out_model": "mobilenetv2",
+            "mape": 0.7694310942341623,
+            "n_test": 150,
+            "n_train": 300
+          },
+          {
+            "additive_mape": 0.20634250416203925,
+            "coefficients": {
+              "island_count": -72.63771264858708
+            },
+            "held_out_model": "resnet50",
+            "mape": 0.19542762432047728,
+            "n_test": 150,
+            "n_train": 300
+          },
+          {
+            "additive_mape": 0.1050243717221371,
+            "coefficients": {
+              "island_count": -646.3626343952833
+            },
+            "held_out_model": "squeezenet1.1",
+            "mape": 0.34489545069319555,
+            "n_test": 150,
+            "n_train": 300
+          }
+        ],
+        "n_scored": 450,
+        "per_model_mape": {
+          "mobilenetv2": 0.7694310942341623,
+          "resnet50": 0.19542762432047728,
+          "squeezenet1.1": 0.34489545069319555
+        },
+        "pooled_mape": 0.43658472308261176,
+        "stability": {
+          "island_count": {
+            "max": -72.63771264858708,
+            "min": -898.9547529428688,
+            "std": 345.72997094172786
+          }
+        }
+      },
+      "max_fp32": {
+        "additive_mape_pooled": 0.13756294029638247,
+        "coefficients": {
+          "max_fp32_tensor": -0.0072022594790757686
+        },
+        "features": [
+          "max_fp32_tensor"
+        ],
+        "folds": [
+          {
+            "additive_mape": 0.10132194500497102,
+            "coefficients": {
+              "max_fp32_tensor": -0.012305017513837663
+            },
+            "held_out_model": "mobilenetv2",
+            "mape": 0.5076596516033852,
+            "n_test": 150,
+            "n_train": 300
+          },
+          {
+            "additive_mape": 0.20634250416203925,
+            "coefficients": {
+              "max_fp32_tensor": -0.0001916298917573176
+            },
+            "held_out_model": "resnet50",
+            "mape": 0.20542809773065338,
+            "n_test": 150,
+            "n_train": 300
+          },
+          {
+            "additive_mape": 0.1050243717221371,
+            "coefficients": {
+              "max_fp32_tensor": -0.009110131031632326
+            },
+            "held_out_model": "squeezenet1.1",
+            "mape": 0.36568400063069517,
+            "n_test": 150,
+            "n_train": 300
+          }
+        ],
+        "n_scored": 450,
+        "per_model_mape": {
+          "mobilenetv2": 0.5076596516033852,
+          "resnet50": 0.20542809773065338,
+          "squeezenet1.1": 0.36568400063069517
+        },
+        "pooled_mape": 0.359590583321578,
+        "stability": {
+          "max_fp32_tensor": {
+            "max": -0.0001916298917573176,
+            "min": -0.012305017513837663,
+            "std": 0.005125980902323851
+          }
+        }
+      },
+      "max_seam": {
+        "additive_mape_pooled": 0.13756294029638247,
+        "coefficients": {
+          "max_seam_resolution": -0.009254542897079025
+        },
+        "features": [
+          "max_seam_resolution"
+        ],
+        "folds": [
+          {
+            "additive_mape": 0.10132194500497102,
+            "coefficients": {
+              "max_seam_resolution": -0.016465668687909843
+            },
+            "held_out_model": "mobilenetv2",
+            "mape": 0.8246370065326709,
+            "n_test": 150,
+            "n_train": 300
+          },
+          {
+            "additive_mape": 0.20634250416203925,
+            "coefficients": {
+              "max_seam_resolution": -0.0008392008238266126
+            },
+            "held_out_model": "resnet50",
+            "mape": 0.20032126075669993,
+            "n_test": 150,
+            "n_train": 300
+          },
+          {
+            "additive_mape": 0.1050243717221371,
+            "coefficients": {
+              "max_seam_resolution": -0.01045875917950062
+            },
+            "held_out_model": "squeezenet1.1",
+            "mape": 0.3488334421972952,
+            "n_test": 150,
+            "n_train": 300
+          }
+        ],
+        "n_scored": 450,
+        "per_model_mape": {
+          "mobilenetv2": 0.8246370065326709,
+          "resnet50": 0.20032126075669993,
+          "squeezenet1.1": 0.3488334421972952
+        },
+        "pooled_mape": 0.4579305698288887,
+        "stability": {
+          "max_seam_resolution": {
+            "max": -0.0008392008238266126,
+            "min": -0.016465668687909843,
+            "std": 0.006436056096603646
+          }
+        }
+      },
+      "p2.7": {
+        "additive_mape_pooled": 0.13756294029638247,
+        "coefficients": {
+          "seam_bytes": -0.0030161559455793327,
+          "stranded_fp32_bytes": 0.0022910298659936613
+        },
+        "features": [
+          "seam_bytes",
+          "stranded_fp32_bytes"
+        ],
+        "folds": [
+          {
+            "additive_mape": 0.10132194500497102,
+            "coefficients": {
+              "seam_bytes": -0.004606792584913673,
+              "stranded_fp32_bytes": 0.003765417229783136
+            },
+            "held_out_model": "mobilenetv2",
+            "mape": 0.33150754024976886,
+            "n_test": 150,
+            "n_train": 300
+          },
+          {
+            "additive_mape": 0.20634250416203925,
+            "coefficients": {
+              "seam_bytes": -0.0005928557009127801,
+              "stranded_fp32_bytes": 0.0003055693903757871
+            },
+            "held_out_model": "resnet50",
+            "mape": 0.18204001633072223,
+            "n_test": 150,
+            "n_train": 300
+          },
+          {
+            "additive_mape": 0.1050243717221371,
+            "coefficients": {
+              "seam_bytes": -0.003848819550911545,
+              "stranded_fp32_bytes": 0.00280210297782206
+            },
+            "held_out_model": "squeezenet1.1",
+            "mape": 0.22623664012318837,
+            "n_test": 150,
+            "n_train": 300
+          }
+        ],
+        "n_scored": 450,
+        "per_model_mape": {
+          "mobilenetv2": 0.33150754024976886,
+          "resnet50": 0.18204001633072223,
+          "squeezenet1.1": 0.22623664012318837
+        },
+        "pooled_mape": 0.24659473223455983,
+        "stability": {
+          "seam_bytes": {
+            "max": -0.0005928557009127801,
+            "min": -0.004606792584913673,
+            "std": 0.0017412483715080831
+          },
+          "stranded_fp32_bytes": {
+            "max": 0.003765417229783136,
+            "min": 0.0003055693903757871,
+            "std": 0.0014579742938265173
+          }
+        }
+      }
+    },
+    "row_counts": {
+      "mobilenetv2": {
+        "failed": 0,
+        "usable": 150
+      },
+      "resnet50": {
+        "failed": 0,
+        "usable": 150
+      },
+      "squeezenet1.1": {
+        "failed": 0,
+        "usable": 150
+      }
+    }
+  },
+  "mechanism": {
+    "mobilenetv2": {
+      "contiguous": {
+        "median_measured_us": 17353.100000000002,
+        "median_residual_us": -146.5,
+        "n": 17
+      },
+      "head": "/features/features.2/conv/conv.0/conv.0.0/Conv",
+      "next_layer": "/features/features.2/conv/conv.1/conv.1.0/Conv",
+      "stranded": {
+        "median_measured_us": 10482.399999999998,
+        "median_residual_us": -323.9250000000002,
+        "n": 32
+      },
+      "stranded_over_contiguous_ratio": 0.604064979744253
+    },
+    "resnet50": {
+      "contiguous": {
+        "median_measured_us": 139793.05,
+        "median_residual_us": -10628.800000000003,
+        "n": 26
+      },
+      "head": "/conv1/Conv",
+      "next_layer": "/maxpool/MaxPool",
+      "stranded": {
+        "median_measured_us": 77533.90000000001,
+        "median_residual_us": -12574.599999999999,
+        "n": 39
+      },
+      "stranded_over_contiguous_ratio": 0.5546334385006981
+    },
+    "squeezenet1.1": {
+      "contiguous": {
+        "median_measured_us": 15511.45,
+        "median_residual_us": 248.34999999999945,
+        "n": 18
+      },
+      "head": "/features/features.0/Conv",
+      "next_layer": "/features/features.2/MaxPool",
+      "stranded": {
+        "median_measured_us": 8671.2,
+        "median_residual_us": 1315.4500000000007,
+        "n": 35
+      },
+      "stranded_over_contiguous_ratio": 0.559019305093979
+    }
+  }
+}

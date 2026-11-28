@@ -62,27 +62,30 @@ def main() -> int:
         add = rep["leave_one_model_out"]["candidates"]["additive"]
         t1[dev] = dict(add.get("per_model_mape", {}))
 
-    # T2 — pooled LOO additive vs best candidate on that device.
+    # T2 — pooled LOO additive vs best NON-additive candidate on that device.
+    # "Best non-additive" means the strongest challenger, even if it loses to additive.
     t2: list[dict] = []
     for dev, rep in reports.items():
         cands = rep["leave_one_model_out"]["candidates"]
         add_mape = cands["additive"]["pooled_mape"]
-        best_name, best_mape = "additive", add_mape
-        for name, cand in cands.items():
-            if name == "additive":
-                continue
-            m = cand.get("pooled_mape")
-            if m is None:
-                continue
-            if m < best_mape:
-                best_name, best_mape = name, m
+        non_add = [
+            (name, cand.get("pooled_mape"))
+            for name, cand in cands.items()
+            if name != "additive" and cand.get("pooled_mape") is not None
+        ]
+        best_name, best_mape = (None, None)
+        if non_add:
+            best_name, best_mape = min(non_add, key=lambda kv: kv[1])
         t2.append({
             "device": dev,
             "n_models": len(cands["additive"].get("per_model_mape", {})),
             "additive_mape": add_mape,
             "best_non_additive": best_name,
             "best_non_additive_mape": best_mape,
-            "additive_wins": best_name == "additive" or best_mape >= add_mape,
+            "additive_wins": best_mape is None or best_mape >= add_mape,
+            "additive_margin_abs_pct": (
+                (best_mape - add_mape) * 100 if best_mape is not None else None
+            ),
         })
 
     # T3 — mechanism sign per (device × model). Positive sign means stranding
@@ -136,14 +139,18 @@ def main() -> int:
         lines.append("| " + " | ".join(row) + " |")
     lines.append("")
 
-    lines.append("## T2 — Pooled LOO: additive vs best candidate per device\n")
-    lines.append("| device | n_models | additive pooled MAPE | best non-additive | its pooled MAPE | additive wins? |")
-    lines.append("|---|---|---|---|---|---|")
+    lines.append("## T2 — Pooled LOO: additive vs best non-additive candidate per device\n")
+    lines.append("| device | n_models | additive pooled MAPE | best non-additive | its pooled MAPE | gap (pp) | additive wins? |")
+    lines.append("|---|---|---|---|---|---|---|")
     for row in t2:
+        gap = row.get("additive_margin_abs_pct")
+        gap_str = "—" if gap is None else f"+{gap:.1f}" if gap >= 0 else f"{gap:.1f}"
         lines.append(
             f"| {row['device']} | {row['n_models']} | "
-            f"{fmt_pct(row['additive_mape'])} | {row['best_non_additive']} | "
+            f"{fmt_pct(row['additive_mape'])} | "
+            f"{row['best_non_additive'] or '—'} | "
             f"{fmt_pct(row['best_non_additive_mape'])} | "
+            f"{gap_str} | "
             f"{'yes' if row['additive_wins'] else 'NO'} |"
         )
     lines.append("")

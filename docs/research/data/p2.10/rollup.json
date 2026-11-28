@@ -1,0 +1,155 @@
+{
+  "T1_additive_mape": {
+    "github_arm64_linux": {
+      "mobilenetv2": 0.10132194500497102,
+      "resnet50": 0.20634250416203925,
+      "squeezenet1.1": 0.1050243717221371
+    },
+    "github_macos_arm64": {
+      "mobilenetv2": 0.5203181676041789,
+      "resnet50": 0.5309457040949401,
+      "squeezenet1.1": 0.19810309641389934
+    },
+    "github_x86_64": {
+      "mobilenetv2": 0.06733890162586849,
+      "resnet50": 0.06244697799257983,
+      "squeezenet1.1": 0.1171430293328768
+    }
+  },
+  "T2_pooled_loo": [
+    {
+      "additive_mape": 0.13756294029638247,
+      "additive_margin_abs_pct": 10.903179193817735,
+      "additive_wins": true,
+      "best_non_additive": "p2.7",
+      "best_non_additive_mape": 0.24659473223455983,
+      "device": "github_arm64_linux",
+      "n_models": 3
+    },
+    {
+      "additive_mape": 0.4164556560376728,
+      "additive_margin_abs_pct": 18.07415418399038,
+      "additive_wins": true,
+      "best_non_additive": "p2.7",
+      "best_non_additive_mape": 0.5971971978775766,
+      "device": "github_macos_arm64",
+      "n_models": 3
+    },
+    {
+      "additive_mape": 0.08230963631710839,
+      "additive_margin_abs_pct": 3.668064878326634,
+      "additive_wins": true,
+      "best_non_additive": "max_fp32",
+      "best_non_additive_mape": 0.11899028510037472,
+      "device": "github_x86_64",
+      "n_models": 3
+    }
+  ],
+  "T3_mechanism_sign": {
+    "github_arm64_linux": {
+      "mobilenetv2": {
+        "contiguous_us": -146.5,
+        "delta_us": -177.42500000000018,
+        "head": "/features/features.2/conv/conv.0/conv.0.0/Conv",
+        "next_layer": "/features/features.2/conv/conv.1/conv.1.0/Conv",
+        "ratio_strand_over_contig": 0.604064979744253,
+        "sign": "\u2212",
+        "stranded_us": -323.9250000000002
+      },
+      "resnet50": {
+        "contiguous_us": -10628.800000000003,
+        "delta_us": -1945.7999999999956,
+        "head": "/conv1/Conv",
+        "next_layer": "/maxpool/MaxPool",
+        "ratio_strand_over_contig": 0.5546334385006981,
+        "sign": "\u2212",
+        "stranded_us": -12574.599999999999
+      },
+      "squeezenet1.1": {
+        "contiguous_us": 248.34999999999945,
+        "delta_us": 1067.1000000000013,
+        "head": "/features/features.0/Conv",
+        "next_layer": "/features/features.2/MaxPool",
+        "ratio_strand_over_contig": 0.559019305093979,
+        "sign": "+",
+        "stranded_us": 1315.4500000000007
+      }
+    },
+    "github_macos_arm64": {
+      "mobilenetv2": {
+        "contiguous_us": -7196.195725580043,
+        "delta_us": 4676.253262537595,
+        "head": "/features/features.2/conv/conv.0/conv.0.0/Conv",
+        "next_layer": "/features/features.2/conv/conv.1/conv.1.0/Conv",
+        "ratio_strand_over_contig": 0.6654962418390299,
+        "sign": "+",
+        "stranded_us": -2519.942463042448
+      },
+      "resnet50": {
+        "contiguous_us": -42902.824862085276,
+        "delta_us": 18560.027770676963,
+        "head": "/conv1/Conv",
+        "next_layer": "/maxpool/MaxPool",
+        "ratio_strand_over_contig": 0.6652742667060271,
+        "sign": "+",
+        "stranded_us": -24342.797091408313
+      },
+      "squeezenet1.1": {
+        "contiguous_us": 105.77499999999964,
+        "delta_us": 1425.375000000001,
+        "head": "/features/features.0/Conv",
+        "next_layer": "/features/features.2/MaxPool",
+        "ratio_strand_over_contig": 0.8525340826308666,
+        "sign": "+",
+        "stranded_us": 1531.1500000000005
+      }
+    },
+    "github_x86_64": {
+      "mobilenetv2": {
+        "contiguous_us": 119.5,
+        "delta_us": 204.47500000000014,
+        "head": "/features/features.2/conv/conv.0/conv.0.0/Conv",
+        "next_layer": "/features/features.2/conv/conv.1/conv.1.0/Conv",
+        "ratio_strand_over_contig": 0.8200571641605567,
+        "sign": "+",
+        "stranded_us": 323.97500000000014
+      },
+      "resnet50": {
+        "contiguous_us": -418.4499999999971,
+        "delta_us": 1062.5999999999913,
+        "head": "/conv1/Conv",
+        "next_layer": "/maxpool/MaxPool",
+        "ratio_strand_over_contig": 0.764555679987302,
+        "sign": "+",
+        "stranded_us": 644.1499999999942
+      },
+      "squeezenet1.1": {
+        "contiguous_us": 638.5749999999998,
+        "delta_us": 3765.425,
+        "head": "/features/features.0/Conv",
+        "next_layer": "/features/features.2/MaxPool",
+        "ratio_strand_over_contig": 1.1483382968227576,
+        "sign": "+",
+        "stranded_us": 4404.0
+      }
+    }
+  },
+  "candidates": [
+    "additive",
+    "full",
+    "islands",
+    "max_fp32",
+    "max_seam",
+    "p2.7"
+  ],
+  "devices": [
+    "github_arm64_linux",
+    "github_macos_arm64",
+    "github_x86_64"
+  ],
+  "models": [
+    "mobilenetv2",
+    "resnet50",
+    "squeezenet1.1"
+  ]
+}
