@@ -33,6 +33,7 @@ MODELS = {
     "mobilenetv2": lambda: models.mobilenet_v2(
         weights=models.MobileNet_V2_Weights.DEFAULT
     ),
+    "resnet18": lambda: models.resnet18(weights=models.ResNet18_Weights.DEFAULT),
     "resnet50": lambda: models.resnet50(weights=models.ResNet50_Weights.DEFAULT),
     "shufflenet-v2-13": lambda: models.shufflenet_v2_x1_0(
         weights=models.ShuffleNet_V2_X1_0_Weights.DEFAULT
