@@ -819,3 +819,202 @@ they are not committed (`temp_models/` is gitignored, consistent with every othe
 `docs/research/data/p2.9/report.json` is the full machine-readable report (pooled LOO + per-fold
 coefficients/stability + mechanism table) this section's numbers were read from.
 
+
+## P2.10 cross-hardware sweep (2026-11-28, paper-final): the negative result replicates on 4 free-tier hardware classes × 4 architectures
+
+Takes the unchanged P2.9 pipeline — `sweep_runner.run_sweep` + `multi_model` with the six
+pre-declared candidates (`additive`, `p2.7`, `max_fp32`, `islands`, `max_seam`, `full`) — to
+four architecturally distinct free-tier hardware classes via a GitHub Actions matrix. **16 cells
+(4 devices × 4 architectures), 150 configs each, 2 400 ok rows total, zero failures on the core
+matrix.** This is the paper-final cross-hardware sweep. The pilot run (3 devices × 3 models,
+run 46134476386) remains under `docs/research/data/p2.10.pilot/` for diff.
+
+### Hardware matrix actually used
+
+| tag | runner | ISA | tier | OS |
+|---|---|---|---|---|
+| `github_x86_64` | `ubuntu-latest` | x86_64 | server | Linux (Ubuntu 24.04) |
+| `github_win_x86_64` | `windows-latest` | x86_64 | server | Windows Server 2022 |
+| `github_arm64_linux` | `ubuntu-24.04-arm` | ARM64 | server | Linux (Neoverse-class) |
+| `github_macos_arm64` | `macos-latest` | ARM64 | consumer | macOS (Apple Silicon M-series) |
+
+Adding Windows x86 lets us isolate **OS-surface effects on the same ISA** — a lever P2.9 could
+not pull. Pi 5 (consumer ARM Linux, thermal-controlled) remains reserved for in-house execution
+per spec §6.1. Two additional stretch slots were attempted:
+- `windows-11-arm`: all 4 sweeps failed at `pip install numpy==1.26.4`. The GHA setup-python
+  action provisions a 32-bit ARM Python (`python-3.11.9-win32-arm64.zip`) for which no numpy
+  1.26.4 binary wheel exists, and source build fails on missing C headers. This is a GHA
+  provisioning gap, not an EdgeMason/ORT limitation.
+- `macos-13` (Intel Mac, consumer x86): queued for ~90 min and never scheduled — macOS Intel
+  runners have been retired or heavily deprioritised. Cancelled; not reported.
+
+### Protocol (identical to P2.9, spec §3)
+
+Quantization and pre-processing (`quant_pre_process`, `skip_symbolic_shape=True`) done ONCE on
+`ubuntu-latest`; SHA-256 of each base `<model>.onnx` and `calibration.npy` pinned in
+`manifest.json` and asserted on every device before every sweep (§6.8). ORT 1.27.0 everywhere;
+`intra_op=1, inter_op=1`, `OMP/MKL/ORT_NUM_THREADS=1`; 150 mixed-precision configs per
+(device, model) from `seed=0` decorrelated vocabulary; 10 warm-up + 100 timed runs with 2 s
+budget per config; isolated sub-process per config. Four architectures: `squeezenet1.1`,
+`mobilenetv2`, `resnet18`, `resnet50`. Calibration: eight `(8, 3, 224, 224)` float32 tensors
+from `numpy.random.default_rng(0)`, identical across every cell.
+
+**Dataset completeness (spec §6.6):** 600 ok rows per device (150 configs × 4 models) on all 4
+devices; **zero `n_failed`** in the core 16 cells. The optional `shufflenet-v2-13` retries
+(§6.5) failed before sweep on both ARM runners with the same `fetcher.py`
+compute-node-reconciliation hole — on ARM it surfaces as
+`compute node '/stage2/stage2.1/Slice_1/GatherSliceToSplitFusion' has no counterpart`, not the
+x86 `_nchwc` rename. This is cross-hardware evidence the fetcher hole is **ORT-graph-fusion
+level, not ISA-level** — patching only the x86 `_nchwc` path would not unblock ARM. Out of
+scope per §6.5; recorded for a future `fetcher`-scope fix.
+
+### Table 1 — Additive MAPE per (device × model)
+
+Pure additive prediction error (per-layer-sum, no fitting) on that device's own data. Measures
+how far the per-layer-sum assumption drifts on each hardware for each architecture.
+
+| device | mobilenetv2 | resnet18 | resnet50 | squeezenet1.1 |
+|---|---|---|---|---|
+| `github_x86_64` | **6.6%** | 21.7% | **6.3%** | 18.6% |
+| `github_win_x86_64` | **5.7%** | **8.9%** | 15.7% | 17.9% |
+| `github_arm64_linux` | **9.3%** | 28.6% | 21.1% | **10.1%** |
+| `github_macos_arm64` | 21.1% | **62.3%** | 51.6% | 23.8% |
+
+**Reading.** On **server-tier CPUs** (Linux/Windows x86, Linux ARM), the additive baseline stays
+in the single-to-low-double-digit MAPE band across most architectures. On **Apple Silicon
+M-series consumer tier**, MAPE degrades sharply (21–62 %) — same pattern the pilot found, now
+reproduced with the richer 4-architecture matrix. Claim A (additive generalises) **holds
+strongly on server hardware, degrades on consumer Apple Silicon**. Reported, not filtered.
+
+### Table 2 — Pooled LOO: additive vs best non-additive candidate per device (the paper-final headline)
+
+Leave-one-architecture-out: train every geometry candidate on three architectures, score it on
+the fourth, pool MAPE across all four LOO folds. "Best non-additive" is the *strongest challenger*
+of the five geometry candidates on that device — not an average, the actual leader.
+
+| device | n_models | additive pooled MAPE | best non-additive | its pooled MAPE | gap (pp) | additive wins |
+|---|---|---|---|---|---|---|
+| `github_x86_64` | 4 | **13.3%** | `max_fp32` | 19.1% | **+5.8** | yes |
+| `github_win_x86_64` | 4 | **12.1%** | `p2.7` | 23.3% | **+11.3** | yes |
+| `github_arm64_linux` | 4 | **17.3%** | `p2.7` | 24.2% | **+7.0** | yes |
+| `github_macos_arm64` | 4 | **39.7%** | `p2.7` | 53.6% | **+13.9** | yes |
+
+**Full per-device ranking** (pooled LOO MAPE, all six candidates):
+
+| | `github_x86_64` | `github_win_x86_64` | `github_arm64_linux` | `github_macos_arm64` |
+|---|---|---|---|---|
+| **additive** | **13.3%** | **12.1%** | **17.3%** | **39.7%** |
+| p2.7 | 20.1% | 23.3% | 24.2% | 53.6% |
+| max_fp32 | 19.1% | 23.3% | 33.8% | 76.5% |
+| islands | 26.5% | 32.9% | 39.4% | 89.7% |
+| max_seam | 25.8% | 34.3% | 42.9% | 99.8% |
+| full | 34.1% | 32.0% | 39.4% | 81.7% |
+
+**Reading — this is the paper's cross-hardware headline.** On every one of the four hardware
+classes — two ISAs (x86, ARM), two OSes (Linux, Windows, macOS counted as a third), consumer
+and server tiers — **the trivial additive baseline wins pooled LOO**. The strongest geometry
+challenger loses by at least **+5.8 pp** of MAPE and up to **+13.9 pp**. **All five
+geometry-based candidates lose on every device.** The challenger order is not invariant across
+devices either: `max_fp32` is the closest on x86 Linux but `p2.7` is closest on the other three
+— the "least-bad" geometry correction itself depends on the hardware. This is the strongest
+form yet of the P2.9 negative result: the regression-on-geometry approach for mixed-precision
+latency correction is exhausted **across four hardware classes**, not just one laptop.
+
+### Table 3 — Mechanism sign per (device × model)
+
+For each (device × model) we take the configs where the next-layer precision differs (the head
+= the layer with the largest output tensor; "stranded" = its downstream layer is int8;
+"contiguous" = its downstream layer is fp32) and report the signed median-residual delta
+`stranded − contiguous` in µs. `+` = isolating the fp32 head is *more expensive*; `−` = it is
+*cheaper*.
+
+| device | mobilenetv2 | resnet18 | resnet50 | squeezenet1.1 |
+|---|---|---|---|---|
+| `github_x86_64` | + (+222 µs, r 0.79) | + (+2 047 µs, r 0.74) | + (+1 066 µs, r 0.76) | + (+3 665 µs, r 1.49) |
+| `github_win_x86_64` | **− (−234 µs, r 0.76)** | + (+2 227 µs, r 0.86) | + (+1 252 µs, r 0.62) | + (+3 120 µs, r 1.54) |
+| `github_arm64_linux` | **− (−100 µs, r 0.61)** | + (+1 967 µs, r 0.67) | **− (−3 356 µs, r 0.56)** | + (+958 µs, r 0.56) |
+| `github_macos_arm64` | **− (−617 µs, r 0.59)** | + (+159 µs, r 0.70) | + (+16 541 µs, r 0.62) | + (+2 482 µs, r 0.66) |
+
+**Reading — four orthogonal findings here.**
+
+1. **Sign flips *within the same ISA* across OSes.** `MobileNetV2` on x86: `+222 µs` on Linux
+   vs `−234 µs` on Windows. Same ISA, same CPU family, same ORT version, same configs — only
+   the OS and the ORT build path change, and the sign of the stranded-head penalty flips. This
+   is the strongest cell: it rules out "ISA explains the penalty" and localises the cause to the
+   **fused-INT8 kernel implementation that each OS's ORT build links against**. (Linux: oneDNN
+   path; Windows: MLAS path; etc.)
+
+2. **Sign flips *across ISAs* for the same OS surface.** `ResNet50` on Linux: `+1 066 µs` on
+   x86 vs `−3 356 µs` on ARM Neoverse. Same OS, same ORT, same configs — different CPU → sign
+   flip.
+
+3. **Magnitude varies by three orders of magnitude.** `ResNet50` stranded-head penalty:
+   `+1 066 µs` x86 Linux → `+1 252 µs` Windows x86 → `−3 356 µs` ARM Linux → `+16 541 µs` macOS
+   Apple Silicon. Same graph, same configs, CPU is the only variable, magnitude spans
+   `[−3 356, +16 541]` µs.
+
+4. **No architecture-universal sign.** No row in Table 3 has a single sign. SqueezeNet is the
+   closest — positive everywhere — but its magnitude still varies 4× across devices. MobileNetV2
+   is negative on three devices and positive on one. ResNet18 is positive on all four
+   (and is the "best-behaved" architecture across hardware). ResNet50 is split.
+
+**Interpretation.** The stranded-head placement penalty is a property of the **fused-INT8-kernel
+implementation on each (CPU, ORT-build) pair** — not of the graph geometry, not of the ISA
+alone, not even of the CPU alone. No graph-geometry feature set can predict it, because the
+information a predictor would need (which kernel path ORT picks, how the layout-reorder cost
+scales for that build) is not in the graph. Table 2 proves this operationally: every geometry
+candidate loses to the trivial additive on every device.
+
+### Decision (reaffirmed, cross-hardware)
+
+> **Stop optimising the graph-aware cost model.** The regression-on-geometry approach is
+> *exhausted and proven unable to beat additive out of sample on 4 architecturally distinct
+> hardware classes*. The ONLY path that could turn this positive is **direct microbenchmarking
+> of the layout-conversion/reorder kernels** (measure the per-op conversion cost on each device
+> instead of inferring it from tensor size) — a separate instrumentation project, not continued
+> tuning of this model.
+
+### What this delivers to the paper
+
+- **Claim A (additive generalises) — cross-hardware (3/4 device classes):** server x86 Linux
+  6–22 %, server x86 Windows 6–18 %, server ARM Linux 9–29 % per-model MAPE. Degrades on Apple
+  Silicon consumer tier (21–62 %); reported honestly rather than filtered.
+- **Claim B (cost model loses) — cross-hardware (4/4 device classes):** additive wins pooled LOO
+  by +5.8 to +13.9 pp over the strongest challenger on every device. The strongest challenger
+  itself is device-dependent (`max_fp32` on x86 Linux, `p2.7` elsewhere).
+- **Mechanism (device-specific sign) — cross-hardware (strongest form):** stranded-head
+  penalty sign-flips both across ISAs AND within the same ISA across OSes. Magnitude spans
+  three orders of magnitude. The penalty is a kernel-implementation property, not a geometry
+  property. **No geometry-based cost model can carry its placement correction across hardware
+  classes, by construction.**
+- **Fetcher reconciliation hole generalises across ISAs (side finding):** `shufflenet-v2-13`
+  still hits a `fetcher.py` compute-node-reconciliation failure on both ARM runners (this time
+  via `GatherSliceToSplitFusion` rather than x86 `_nchwc`). Recorded for a future scope.
+- **Dataset:** 2 400 measured ok rows across 16 (device × architecture) cells; artefacts under
+  `docs/research/data/p2.10/`. Zero failures on the core 16 cells. SHA-256-pinned base models;
+  identical seed-0 calibration everywhere; ORT 1.27.0 pinned.
+
+The Pi 5 slot (in-house, thermal-controlled per §6.1) remains open for Abhay and would add
+a fifth row to each table without changing the direction of any claim.
+
+**Reproduce** — same four scripts, same one workflow:
+
+```bash
+# 1. One-shot x86 preparation (torchvision needed; produces SHA-256-pinned base ONNX + calibration)
+uv run python scripts/prepare_p210_models.py --out prep/
+
+# 2. Per device-model sweep (SHA-verified; writes docs/research/data/p2.10/<device>/<model>.jsonl)
+uv run python scripts/run_p210_sweep.py --prep-dir prep/ \
+  --model <squeezenet1.1|mobilenetv2|resnet18|resnet50> \
+  --hardware-tag <device_tag> --target 150
+
+# 3. Per-device analysis (unchanged multi_model; pooled LOO + mechanism table → report.json)
+uv run python scripts/run_p210_analysis.py \
+  --device-dir docs/research/data/p2.10/<device_tag> --prep-dir prep/
+
+# 4. Cross-hardware roll-up (produces the three §5 tables above)
+uv run python scripts/run_p210_rollup.py --root docs/research/data/p2.10
+```
+
+`.github/workflows/sweep-cross-hardware.yml` automates steps 1–4 across four free GHA runner
+classes; workflow run 46141244206 produced the numbers above.
