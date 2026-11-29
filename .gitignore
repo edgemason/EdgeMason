@@ -149,3 +149,9 @@ Thumbs.db
 !assets/
 !assets/reference/
 !assets/reference/*.npz
+
+# Local-only interview prep / decision log
+DECISION.md
+
+# graphify tool cache
+graphify-out/
