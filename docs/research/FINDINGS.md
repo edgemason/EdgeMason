@@ -1019,6 +1019,14 @@ config). **600 / 600 rows `ok`, zero failures.**
    and the Pi 5 has one cell (ResNet-18, additive 25.0 %) where the additive baseline is itself
    poor. Per-model additive MAPE on the Pi 5 (9.0 / 25.0 / 17.2 / 12.0 %) sits between the
    x86 and macOS cells and is close to `github_arm64_linux`.
+   **Per-fold caveat (applies to all five devices, not only the Pi 5):** the pooled win is carried
+   by the MobileNetV2 and SqueezeNet folds. On the Pi 5, for the ResNet-18 and ResNet-50 held-out
+   folds *every one* of the five geometry candidates has lower MAPE than additive (ResNet-18:
+   17.2-21.8 % vs 25.0 %; ResNet-50: 10.4-16.1 % vs 17.2 %), while on MobileNetV2 and SqueezeNet
+   additive wins by a wide margin (9.0 / 12.0 % vs best challenger 27.8 / 17.7 %). The same
+   holds on `github_arm64_linux` and `github_macos_arm64` (5/5 challengers beat additive on both
+   ResNets), and on the two x86 devices for ResNet-18 (5/5) and ResNet-50 (3/5). "Additive wins
+   pooled LOO" is therefore accurate, but "every geometry candidate loses on every fold" is not.
 3. **T3 row and comparison with `github_arm64_linux`.** Signs are `− / + / − / +`
    (MobileNetV2 / ResNet-18 / ResNet-50 / SqueezeNet), **identical to the Neoverse-N1 row in all
    four cells**. So within aarch64 Linux + ORT 1.27 the *sign pattern* did not move between
