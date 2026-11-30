@@ -23,6 +23,12 @@
       "resnet18": 0.21749461888009894,
       "resnet50": 0.06347043963750792,
       "squeezenet1.1": 0.1862844687075584
+    },
+    "pi5_arm64": {
+      "mobilenetv2": 0.08973633437281127,
+      "resnet18": 0.24956994647281003,
+      "resnet50": 0.17184924354601913,
+      "squeezenet1.1": 0.1200860952893163
     }
   },
   "T2_pooled_loo": [
@@ -60,6 +66,15 @@
       "best_non_additive": "max_fp32",
       "best_non_additive_mape": 0.19076396265739887,
       "device": "github_x86_64",
+      "n_models": 4
+    },
+    {
+      "additive_mape": 0.1578104049202392,
+      "additive_margin_abs_pct": 3.465657063501826,
+      "additive_wins": true,
+      "best_non_additive": "p2.7",
+      "best_non_additive_mape": 0.19246697555525746,
+      "device": "pi5_arm64",
       "n_models": 4
     }
   ],
@@ -215,6 +230,44 @@
         "sign": "+",
         "stranded_us": 4339.55
       }
+    },
+    "pi5_arm64": {
+      "mobilenetv2": {
+        "contiguous_us": 493.75,
+        "delta_us": -1068.1499999999996,
+        "head": "/features/features.2/conv/conv.0/conv.0.0/Conv",
+        "next_layer": "/features/features.2/conv/conv.1/conv.1.0/Conv",
+        "ratio_strand_over_contig": 0.5928974911902383,
+        "sign": "\u2212",
+        "stranded_us": -574.3999999999996
+      },
+      "resnet18": {
+        "contiguous_us": -13178.25,
+        "delta_us": 4581.824999999997,
+        "head": "/conv1/Conv",
+        "next_layer": "/maxpool/MaxPool",
+        "ratio_strand_over_contig": 0.6876120406780958,
+        "sign": "+",
+        "stranded_us": -8596.425000000003
+      },
+      "resnet50": {
+        "contiguous_us": -28115.699999999983,
+        "delta_us": -116.80000000001746,
+        "head": "/conv1/Conv",
+        "next_layer": "/maxpool/MaxPool",
+        "ratio_strand_over_contig": 0.5711652300997936,
+        "sign": "\u2212",
+        "stranded_us": -28232.5
+      },
+      "squeezenet1.1": {
+        "contiguous_us": -196.27500000000146,
+        "delta_us": 4100.9749999999985,
+        "head": "/features/features.0/Conv",
+        "next_layer": "/features/features.2/MaxPool",
+        "ratio_strand_over_contig": 0.599907331486432,
+        "sign": "+",
+        "stranded_us": 3904.699999999997
+      }
     }
   },
   "candidates": [
@@ -229,7 +282,8 @@
     "github_arm64_linux",
     "github_macos_arm64",
     "github_win_x86_64",
-    "github_x86_64"
+    "github_x86_64",
+    "pi5_arm64"
   ],
   "models": [
     "mobilenetv2",
