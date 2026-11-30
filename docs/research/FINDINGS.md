@@ -837,10 +837,11 @@ run 46134476386) remains under `docs/research/data/p2.10.pilot/` for diff.
 | `github_win_x86_64` | `windows-latest` | x86_64 | server | Windows Server 2022 |
 | `github_arm64_linux` | `ubuntu-24.04-arm` | ARM64 | server | Linux (Neoverse-class) |
 | `github_macos_arm64` | `macos-latest` | ARM64 | consumer | macOS (Apple Silicon M-series) |
+| `pi5_arm64` | Raspberry Pi 5 (8 GB, in-house) | ARM64 | edge | Linux (Raspberry Pi OS, Cortex-A76; **clock fixed at 1.5 GHz, see the Pi 5 section**) |
 
 Adding Windows x86 lets us isolate **OS-surface effects on the same ISA** — a lever P2.9 could
-not pull. Pi 5 (consumer ARM Linux, thermal-controlled) remains reserved for in-house execution
-per spec §6.1. Two additional stretch slots were attempted:
+not pull. Pi 5 (consumer ARM Linux) was run in-house afterwards; its results are the fifth row of
+each table below and are discussed in "Pi 5 result — the real edge cell". Two additional stretch slots were attempted:
 - `windows-11-arm`: all 4 sweeps failed at `pip install numpy==1.26.4`. The GHA setup-python
   action provisions a 32-bit ARM Python (`python-3.11.9-win32-arm64.zip`) for which no numpy
   1.26.4 binary wheel exists, and source build fails on missing C headers. This is a GHA
@@ -879,6 +880,7 @@ how far the per-layer-sum assumption drifts on each hardware for each architectu
 | `github_win_x86_64` | **5.7%** | **8.9%** | 15.7% | 17.9% |
 | `github_arm64_linux` | **9.3%** | 28.6% | 21.1% | **10.1%** |
 | `github_macos_arm64` | 21.1% | **62.3%** | 51.6% | 23.8% |
+| `pi5_arm64` | 9.0% | 25.0% | 17.2% | 12.0% |
 
 **Reading.** On **server-tier CPUs** (Linux/Windows x86, Linux ARM), the additive baseline stays
 in the single-to-low-double-digit MAPE band across most architectures. On **Apple Silicon
@@ -898,17 +900,18 @@ of the five geometry candidates on that device — not an average, the actual le
 | `github_win_x86_64` | 4 | **12.1%** | `p2.7` | 23.3% | **+11.3** | yes |
 | `github_arm64_linux` | 4 | **17.3%** | `p2.7` | 24.2% | **+7.0** | yes |
 | `github_macos_arm64` | 4 | **39.7%** | `p2.7` | 53.6% | **+13.9** | yes |
+| `pi5_arm64` | 4 | **15.8%** | `p2.7` | 19.2% | **+3.5** | yes |
 
 **Full per-device ranking** (pooled LOO MAPE, all six candidates):
 
-| | `github_x86_64` | `github_win_x86_64` | `github_arm64_linux` | `github_macos_arm64` |
-|---|---|---|---|---|
-| **additive** | **13.3%** | **12.1%** | **17.3%** | **39.7%** |
-| p2.7 | 20.1% | 23.3% | 24.2% | 53.6% |
-| max_fp32 | 19.1% | 23.3% | 33.8% | 76.5% |
-| islands | 26.5% | 32.9% | 39.4% | 89.7% |
-| max_seam | 25.8% | 34.3% | 42.9% | 99.8% |
-| full | 34.1% | 32.0% | 39.4% | 81.7% |
+| | `github_x86_64` | `github_win_x86_64` | `github_arm64_linux` | `github_macos_arm64` | `pi5_arm64` |
+|---|---|---|---|---|---|
+| **additive** | **13.3%** | **12.1%** | **17.3%** | **39.7%** | **15.8%** |
+| p2.7 | 20.1% | 23.3% | 24.2% | 53.6% | 19.2% |
+| max_fp32 | 19.1% | 23.3% | 33.8% | 76.5% | 27.4% |
+| islands | 26.5% | 32.9% | 39.4% | 89.7% | 31.7% |
+| max_seam | 25.8% | 34.3% | 42.9% | 99.8% | 34.6% |
+| full | 34.1% | 32.0% | 39.4% | 81.7% | 32.7% |
 
 **Reading — this is the paper's cross-hardware headline.** On every one of the four hardware
 classes — two ISAs (x86, ARM), two OSes (Linux, Windows, macOS counted as a third), consumer
@@ -934,6 +937,7 @@ For each (device × model) we take the configs where the next-layer precision di
 | `github_win_x86_64` | **− (−234 µs, r 0.76)** | + (+2 227 µs, r 0.86) | + (+1 252 µs, r 0.62) | + (+3 120 µs, r 1.54) |
 | `github_arm64_linux` | **− (−100 µs, r 0.61)** | + (+1 967 µs, r 0.67) | **− (−3 356 µs, r 0.56)** | + (+958 µs, r 0.56) |
 | `github_macos_arm64` | **− (−617 µs, r 0.59)** | + (+159 µs, r 0.70) | + (+16 541 µs, r 0.62) | + (+2 482 µs, r 0.66) |
+| `pi5_arm64` | **− (−1 068 µs, r 0.59)** | + (+4 582 µs, r 0.69) | **− (−117 µs, r 0.57)** | + (+4 101 µs, r 0.60) |
 
 **Reading — four orthogonal findings here.**
 
@@ -994,8 +998,62 @@ candidate loses to the trivial additive on every device.
   `docs/research/data/p2.10/`. Zero failures on the core 16 cells. SHA-256-pinned base models;
   identical seed-0 calibration everywhere; ORT 1.27.0 pinned.
 
-The Pi 5 slot (in-house, thermal-controlled per §6.1) remains open for Abhay and would add
-a fifth row to each table without changing the direction of any claim.
+The Pi 5 slot has since been filled (see "Pi 5 result — the real edge cell" below). It adds a
+fifth row to each table and does not change the direction of any claim.
+
+### Pi 5 result — the real edge cell
+
+Fifth device: Raspberry Pi 5 (Cortex-A76, 4 cores, 8 GB, 64-bit Raspberry Pi OS, kernel 6.18,
+Python 3.11.18, ORT 1.27.0). Same scripts, same pins, same prep artefacts (model and calibration
+SHA-256s identical to the four GitHub cells), same 150 configs per model, same protocol
+(`intra_op=1`, `inter_op=1`, 10 warm-up + 100 timed, 2 s budget, seed 0, one subprocess per
+config). **600 / 600 rows `ok`, zero failures.**
+
+1. **T2 row.** Additive pooled LOO MAPE **15.8 %**; best non-additive challenger `p2.7` at
+   **19.2 %**; gap **+3.5 pp**.
+2. **Additive wins on the Pi 5: yes.** The cross-hardware claim now spans datacenter server
+   (x86 Linux/Windows, Neoverse ARM Linux), consumer Apple Silicon, **and a consumer ARM edge
+   board**: five hardware classes, three ISA/OS families, additive wins pooled LOO on all of
+   them and all five geometry candidates lose on every device. The Pi 5 margin (+3.5 pp) is the
+   **narrowest of the five**: the claim holds but with less headroom than on the other devices,
+   and the Pi 5 has one cell (ResNet-18, additive 25.0 %) where the additive baseline is itself
+   poor. Per-model additive MAPE on the Pi 5 (9.0 / 25.0 / 17.2 / 12.0 %) sits between the
+   x86 and macOS cells and is close to `github_arm64_linux`.
+   **Per-fold caveat (applies to all five devices, not only the Pi 5):** the pooled win is carried
+   by the MobileNetV2 and SqueezeNet folds. On the Pi 5, for the ResNet-18 and ResNet-50 held-out
+   folds *every one* of the five geometry candidates has lower MAPE than additive (ResNet-18:
+   17.2-21.8 % vs 25.0 %; ResNet-50: 10.4-16.1 % vs 17.2 %), while on MobileNetV2 and SqueezeNet
+   additive wins by a wide margin (9.0 / 12.0 % vs best challenger 27.8 / 17.7 %). The same
+   holds on `github_arm64_linux` and `github_macos_arm64` (5/5 challengers beat additive on both
+   ResNets), and on the two x86 devices for ResNet-18 (5/5) and ResNet-50 (3/5). "Additive wins
+   pooled LOO" is therefore accurate, but "every geometry candidate loses on every fold" is not.
+3. **T3 row and comparison with `github_arm64_linux`.** Signs are `− / + / − / +`
+   (MobileNetV2 / ResNet-18 / ResNet-50 / SqueezeNet), **identical to the Neoverse-N1 row in all
+   four cells**. So within aarch64 Linux + ORT 1.27 the *sign pattern* did not move between
+   Neoverse-N1 and Cortex-A76. The *magnitudes* did: Pi 5 vs Neoverse-N1 is −1 068 vs −100 µs
+   (MobileNetV2), +4 582 vs +1 967 µs (ResNet-18), −117 vs −3 356 µs (ResNet-50), +4 101 vs
+   +958 µs (SqueezeNet), a factor of roughly 2 to 11 in three cells and 29 in the fourth. The Pi 5 ResNet-50 delta (−117 µs on a ~357 ms register, where both
+   groups have median residuals near −28 ms) is indistinguishable from zero and should not be
+   read as a sign. This is consistent with, and does not add to, the earlier conclusion that the
+   penalty is a property of the (CPU, ORT-build) pair; it is not evidence that the
+   microarchitecture changes the sign.
+4. **Thermal state and a deviation from the brief.** The board had **no active cooler or fan**.
+   Uncapped (2.4 GHz) it reached the ~80 °C soft limit and throttled within roughly 35 s of
+   all-core load, and an earlier uncapped attempt at this sweep throttled (`get_throttled` =
+   `0xe0008`, 86 °C). That attempt's output was discarded and is **not** in this PR. The
+   committed run therefore pinned the CPU to a **fixed 1.5 GHz** (`scaling_governor=performance`,
+   `scaling_max_freq=1500000`) so that no throttling occurs. With that clock: temperature sampled
+   every 10 s over the whole run (504 samples) stayed between 49 and 67 °C, the clock never left
+   1500 MHz, and `vcgencmd get_throttled` = `0x0` before the run, after each model and after the
+   run (`_thermal_log.txt`, `_throttle_after_*.txt`, `_thermal_pre/post.txt`). **No throttling
+   observed**, but this is a fixed-1.5-GHz result, not the 2.4 GHz nominal clock of the other
+   cells' spec. Absolute latencies are not comparable to a 2.4 GHz Pi 5; the ratios the tables
+   report (MAPE, mechanism sign) are scale-free to first order but were not re-verified at
+   2.4 GHz. Re-running with an active cooler at the stock clock would remove this caveat.
+
+Open item for review: spec §6.1 calls for at least 30 warm-up runs on the Pi 5 and for discarding
+any config run while throttled; the brief and this run used 10 warm-up (protocol parity with the
+four GitHub cells). No config was run while throttled.
 
 **Reproduce** — same four scripts, same one workflow:
 
